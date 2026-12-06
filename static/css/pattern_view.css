@@ -1,0 +1,252 @@
+body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
+.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; }
+.controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 1rem; }
+label { display: flex; flex-direction: column; font-size: 0.85rem; font-weight: 600; color: #374151; gap: 0.35rem; }
+select, input { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; background: #fff; }
+.gauge-details { margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid #f3f4f6; }
+.gauge-summary { font-size: 0.88rem; font-weight: 600; color: #2563eb; cursor: pointer; user-select: none; list-style: none; display: inline-flex; align-items: center; gap: 0.35rem; }
+.gauge-summary::-webkit-details-marker { display: none; }
+.gauge-summary:hover { text-decoration: underline; }
+.gauge-details[open] .gauge-arrow { transform: rotate(90deg); }
+.gauge-arrow { display: inline-block; font-size: 0.72rem; transition: transform 0.15s ease; }
+.gauge-box { margin-top: 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem; }
+.gauge-hint { margin: 0 0 0.75rem 0; font-size: 0.82rem; color: #64748b; }
+.btn-row { margin-top: 1.15rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+button { background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; }
+button:hover { opacity: 0.94; }
+.badge { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+.pattern-note { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1.25rem; font-size: 0.92rem; }
+.warning { background: #fef3c7; color: #92400e; padding: 0.3rem 0.6rem; border-radius: 4px; font-size: 0.82rem; margin-top: 0.35rem; }
+
+/* Row & Stitch-by-Stitch Progress Styles */
+.row-item { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem 0.5rem; border-bottom: 1px solid #f3f4f6; }
+.row-item.done .row-label { opacity: 0.55; text-decoration: line-through; }
+.row-item.done .token-flow { opacity: 0.55; }
+.row-header-toggle { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; user-select: none; min-width: 95px; padding-top: 0.1rem; }
+.row-label { font-weight: 700; }
+.token-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.32rem; line-height: 1.5; }
+.color-pill {
+  display: inline-flex; align-items: center; padding: 0.16rem 0.52rem; border-radius: 5px;
+  font-size: 0.82rem; font-weight: 600; border: 1px solid rgba(0, 0, 0, 0.14);
+  cursor: pointer; user-select: none; transition: transform 0.08s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+.color-pill:hover { transform: translateY(-1px); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+.color-pill.pill-done {
+  opacity: 0.38;
+  text-decoration: line-through;
+  box-shadow: none;
+}
+.color-pill.pill-current {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.repeat-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; background: #f3f4f6; border: 1px solid #d1d5db; border-radius: 6px; padding: 0.12rem 0.4rem; font-size: 0.82rem; font-weight: 600; }
+.repeat-pass-tag { font-size: 0.72rem; color: #6b7280; font-weight: 700; margin-right: 0.1rem; }
+.sts-progress {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  font-size: 0.78rem; font-weight: 600; color: #374151;
+  background: #f3f4f6; border: 1px solid #e5e7eb;
+  padding: 0.12rem 0.5rem; border-radius: 999px; margin-left: 0.25rem;
+}
+.sts-progress.in-progress { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.sts-progress.complete { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+.sts-reset-btn {
+  background: none; border: none; color: #6b7280; padding: 0 0.2rem;
+  font-size: 0.82rem; font-weight: 700; cursor: pointer; line-height: 1;
+}
+.sts-reset-btn:hover { color: #dc2626; }
+.direction-tag { font-size: 0.78rem; color: #6b7280; background: #f3f4f6; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 0.2rem; }
+
+/* Section Filter & Jump-to-Row Bar */
+.section-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin: 0.75rem 0 0.85rem 0;
+}
+.section-toolbar input[type="number"],
+.section-toolbar input[type="text"] {
+  padding: 0.38rem 0.6rem;
+  font-size: 0.88rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+.section-toolbar input[type="number"] { width: 115px; }
+.section-toolbar input[type="text"] { flex: 1; min-width: 170px; }
+.toolbar-btn {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 6px;
+}
+.toolbar-btn.secondary {
+  background: #fff;
+  color: #374151;
+  border: 1px solid #cbd5e1;
+}
+.toolbar-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #374151;
+  cursor: pointer;
+  user-select: none;
+}
+.filter-count {
+  font-size: 0.8rem;
+  color: #64748b;
+  margin-left: auto;
+}
+.empty-filter-msg {
+  display: none;
+  padding: 1rem 0.5rem;
+  font-size: 0.9rem;
+  color: #6b7280;
+  text-align: center;
+}
+@keyframes rowHighlight {
+  0% { background-color: #dbeafe; }
+  100% { background-color: transparent; }
+}
+.row-item.jump-highlight {
+  animation: rowHighlight 1.6s ease-out;
+}
+
+/* Overall Project Progress Bar */
+.project-progress-wrap {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.project-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.88rem;
+}
+.project-progress-title {
+  font-weight: 700;
+  color: #1e293b;
+}
+.project-progress-stats {
+  color: #475569;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.progress-track {
+  width: 100%;
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2563eb, #10b981);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.reset-all-btn {
+  background: #fff;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.reset-all-btn:hover {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+
+/* Inline Color Palette Editor */
+.palette-details {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid #f3f4f6;
+}
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 0.45rem 0.65rem;
+}
+.palette-item-info {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.palette-color-input {
+  width: 32px;
+  height: 28px;
+  padding: 1px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  cursor: pointer;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+/* Visual Tapestry Color Chart Preview */
+.chart-details {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid #f3f4f6;
+}
+.chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+.chart-canvas-wrap {
+  max-height: 460px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0.75rem;
+}
+#tapestry-chart-canvas {
+  display: block;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+.chart-hover-readout {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+  min-height: 1.2em;
+  margin-top: 0.45rem;
+}

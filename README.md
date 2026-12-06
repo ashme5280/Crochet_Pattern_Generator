@@ -1,6 +1,6 @@
 # Crochet Pattern Customizer & Generator
 
-A full-stack FastAPI and PostgreSQL web application that parses crochet PDFs—including multi-color tapestry graphgans—into a structured Abstract Syntax Tree (AST) and dynamically recompiles them for custom terminology, handedness, yarn weights, hook sizes, personal gauge swatches, and color palettes.
+A FastAPI + PostgreSQL web application for parsing, customizing, and tracking crochet patterns—built for working through detailed graphgan and multi-color projects with stitch-by-stitch progress tracking, custom yarn palette previews, an interactive tapestry color chart, JSON progress backups, and printer-friendly PDF exports.
 
 ## Features
 
@@ -32,22 +32,35 @@ A full-stack FastAPI and PostgreSQL web application that parses crochet PDFs—i
 
 ## Project Structure
 
-```text
-Crochet_Pattern_Generator/
+Pattern_Generator/
 ├── alembic/                  # Database migration environment and versions
 ├── models/
 │   └── pattern.py            # SQLAlchemy ORM models (Pattern, Supply, Section, Row)
 ├── schemas/
 │   └── pattern_ast.py        # Pydantic canonical AST & color specification models
 ├── services/
-│   ├── pdf_parser.py         # PyMuPDF extraction, deterministic tapestry parser, & LLM metadata parser
 │   ├── pattern_compiler.py   # Terminology, handedness, gauge, & supply scaling engine
+│   ├── pdf_exporter.py       # Printer-friendly PDF generation for customized patterns
+│   ├── pdf_parser.py         # PyMuPDF extraction, deterministic tapestry parser, & metadata parser
 │   └── repository.py         # Async PostgreSQL persistence and AST reconstruction
+├── src/
+│   └── pattern_generator/
+│       └── __init__.py       # Package metadata
+├── static/
+│   ├── css/
+│   │   └── pattern_view.css  # Styles for pattern customizer, palette editor, chart preview, & tracker
+│   └── js/
+│       ├── pattern_chart.js    # Interactive HTML5 canvas tapestry chart renderer & row jump
+│       ├── pattern_filters.js  # Per-section jump-to-row, text/color filter, & hide-completed controls
+│       ├── pattern_palette.js  # Live yarn shade picker, contrast calculation, & palette persistence
+│       └── pattern_progress.js # Row/stitch progress tracking, overall progress bar, & JSON export/import
 ├── templates/
-│   ├── index.html            # Pattern library & PDF upload UI
+│   ├── index.html            # Pattern library, search/sort toolbar, progress badges, & PDF upload UI
 │   └── pattern_view.html     # Interactive customized pattern & row tracker view
+├── alembic.ini               # Alembic migration configuration
 ├── database.py               # Async SQLAlchemy engine & session setup
-├── main.py                   # FastAPI routes and server entrypoint
-├── alembic.ini               # Alembic configuration
-└── pyproject.toml            # Project dependencies managed by uv
-└── requirements.txt          # Python dependencies exported via uv
+├── main.py                   # FastAPI routes, static mount, and server entrypoint
+├── pyproject.toml            # Project configuration and dependencies managed by uv
+├── README.md                 # Project documentation
+├── requirements.txt          # Pinned/minimum Python dependencies
+└── uv.lock                   # Locked dependency graph
