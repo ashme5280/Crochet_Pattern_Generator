@@ -183,6 +183,45 @@
                   background: #fef2f2;
                   border-color: #f87171;
                 }
+
+                /* Inline Color Palette Editor */
+                    .palette-details {
+                      margin-top: 1rem;
+                      padding-top: 0.85rem;
+                      border-top: 1px solid #f3f4f6;
+                    }
+                    .palette-grid {
+                      display: grid;
+                      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+                      gap: 0.65rem;
+                      margin-top: 0.65rem;
+                    }
+                    .palette-item {
+                      display: flex;
+                      align-items: center;
+                      justify-content: space-between;
+                      gap: 0.5rem;
+                      background: #fff;
+                      border: 1px solid #e2e8f0;
+                      border-radius: 6px;
+                      padding: 0.45rem 0.65rem;
+                    }
+                    .palette-item-info {
+                      display: flex;
+                      align-items: center;
+                      gap: 0.45rem;
+                      min-width: 0;
+                    }
+                    .palette-color-input {
+                      width: 32px;
+                      height: 28px;
+                      padding: 1px;
+                      border: 1px solid #cbd5e1;
+                      border-radius: 5px;
+                      cursor: pointer;
+                      background: transparent;
+                      flex-shrink: 0;
+                    }
   </style>
 </head>
 <body>
@@ -199,18 +238,19 @@
   {% endfor %}
 
   {% macro render_badge(tok, end_sts) %}
-    {% set c = color_map.get((tok.color or '').lower()) %}
-    {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
-    {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
-    <span class="color-pill"
-          data-end-sts="{{ end_sts }}"
-          title="Click to mark up to stitch {{ end_sts }} complete"
-          onclick="setRowStitchProgress(this, event)"
-          style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-      {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
-    </span>
-  {% endmacro %}
-
+      {% set c = color_map.get((tok.color or '').lower()) %}
+      {% set color_key = (c.name if c else (tok.color or '')).lower() %}
+      {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
+      {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
+      <span class="color-pill"
+            data-color-key="{{ color_key }}"
+            data-end-sts="{{ end_sts }}"
+            title="Click to mark up to stitch {{ end_sts }} complete"
+            onclick="setRowStitchProgress(this, event)"
+            style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+        {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+      </span>
+    {% endmacro %}
   <p><a href="/">← Back to Pattern Library</a></p>
 
   <div class="card">
@@ -220,12 +260,22 @@
     <div class="project-progress-wrap" id="project-progress-wrap">
           <div class="project-progress-header">
             <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
-            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem;">
+            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem;">
               <span class="project-progress-stats">
                 <span id="overall-rows-done">0</span> / <span id="overall-rows-total">0</span> rows
                 &middot;
                 <span id="overall-sts-done">0</span> / <span id="overall-sts-total">0</span> stitches
               </span>
+              <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                      onclick="exportPatternProgress()">
+                Export JSON
+              </button>
+              <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                      onclick="document.getElementById('import-progress-file').click()">
+                Import JSON
+              </button>
+              <input type="file" id="import-progress-file" accept=".json,application/json"
+                     style="display: none;" onchange="importPatternProgress(event)" />
               <button type="button" id="reset-all-progress-btn" class="reset-all-btn"
                       style="display: none;"
                       onclick="resetAllProgress()">
@@ -317,40 +367,89 @@
   </div>
 
   <div class="card">
-    <h2>Supplies List</h2>
-    <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
-      {% for s in pattern.supplies %}
-        <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
-          {% if s.item_type == "yarn" %}
-            {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
-            {% if c or s.pill_color %}
-              <span class="color-pill" style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-                {{ c.name if c else s.pill_color }}
-              </span>
-            {% endif %}
-            <strong>{{ s.name }}</strong>
-            {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
-            {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
-            {% if s.scaled_quantity is not none %}
-              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
-            {% endif %}
+      <h2>Supplies List</h2>
+      <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+        {% for s in pattern.supplies %}
+          <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
+            {% if s.item_type == "yarn" %}
+              {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+              {% if c or s.pill_color %}
+                {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
+                <span class="color-pill"
+                      data-color-key="{{ supply_color_key }}"
+                      style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+                  {{ c.name if c else s.pill_color }}
+                </span>
+              {% endif %}
+              <strong>{{ s.name }}</strong>
+              {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
+              {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
+              {% if s.scaled_quantity is not none %}
+                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
+              {% endif %}
 
-          {% elif s.item_type == "hook" %}
-            <strong>Crochet Hook</strong>
-            {% if s.scaled_quantity is not none %}
-              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
-            {% endif %}
+            {% elif s.item_type == "hook" %}
+              <strong>Crochet Hook</strong>
+              {% if s.scaled_quantity is not none %}
+                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
+              {% endif %}
 
-          {% else %}
-            <strong>{{ s.name }}</strong>
-            {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
-              <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+            {% else %}
+              <strong>{{ s.name }}</strong>
+              {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
+                <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+              {% endif %}
             {% endif %}
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  </div>
+          </li>
+        {% endfor %}
+      </ul>
+
+      {% if pattern.colors %}
+        <details class="palette-details" id="palette-editor-details">
+          <summary class="gauge-summary">
+            <span class="gauge-arrow">▶</span>
+            Customize Yarn Palette &amp; Pill Colors
+          </summary>
+          <div class="gauge-box">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+              <p class="gauge-hint" style="margin: 0;">
+                Click any swatch to test your own yarn shades—every matching row pill updates live.
+              </p>
+              <button type="button" class="toolbar-btn secondary" onclick="resetCustomPalette()">
+                Reset Palette
+              </button>
+            </div>
+
+            <div class="palette-grid">
+              {% for c in pattern.colors %}
+                <div class="palette-item">
+                  <div class="palette-item-info">
+                    <span class="color-pill"
+                          data-color-key="{{ c.name.lower() }}"
+                          style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
+                      {{ c.name }}
+                    </span>
+                    {% if c.display_name and c.display_name.lower() != c.name.lower() %}
+                      <span style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                        {{ c.display_name }}
+                      </span>
+                    {% endif %}
+                  </div>
+                  <input type="color"
+                         class="palette-color-input"
+                         data-color-key="{{ c.name.lower() }}"
+                         data-default-bg="{{ c.bg_hex }}"
+                         data-default-text="{{ c.text_hex }}"
+                         value="{{ c.bg_hex }}"
+                         title="Choose shade for {{ c.name }}"
+                         oninput="updateColorShade(this.dataset.colorKey, this.value)" />
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        </details>
+      {% endif %}
+    </div>
 
   {# Top Global Stitch Callout Box #}
   {% if pattern.pattern_note or pattern.default_stitch %}
@@ -576,6 +675,60 @@
               }
         }
 
+        const PALETTE_STORAGE_KEY = 'pattern_palette:{{ pattern_id }}';
+
+            function getContrastTextHex(hexColor) {
+              const clean = hexColor.replace('#', '');
+              if (clean.length !== 6) return '#111827';
+              const r = parseInt(clean.slice(0, 2), 16);
+              const g = parseInt(clean.slice(2, 4), 16);
+              const b = parseInt(clean.slice(4, 6), 16);
+              // Perceived luminance formula (WCAG / YIQ)
+              const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+              return yiq >= 150 ? '#111827' : '#ffffff';
+            }
+
+            function applyColorToPills(colorKey, bgHex, textHex) {
+              if (!colorKey) return;
+              const resolvedText = textHex || getContrastTextHex(bgHex);
+              document.querySelectorAll(`.color-pill[data-color-key="${CSS.escape(colorKey)}"]`).forEach(pill => {
+                pill.style.backgroundColor = bgHex;
+                pill.style.color = resolvedText;
+              });
+              const picker = document.querySelector(`.palette-color-input[data-color-key="${CSS.escape(colorKey)}"]`);
+              if (picker && picker.value.toLowerCase() !== bgHex.toLowerCase()) {
+                picker.value = bgHex;
+              }
+            }
+
+            function updateColorShade(colorKey, newBgHex) {
+              const textHex = getContrastTextHex(newBgHex);
+              applyColorToPills(colorKey, newBgHex, textHex);
+
+              const saved = JSON.parse(localStorage.getItem(PALETTE_STORAGE_KEY) || '{}');
+              saved[colorKey] = { bg: newBgHex, text: textHex };
+              localStorage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(saved));
+            }
+
+            function resetCustomPalette() {
+              localStorage.removeItem(PALETTE_STORAGE_KEY);
+              document.querySelectorAll('.palette-color-input').forEach(picker => {
+                applyColorToPills(
+                  picker.dataset.colorKey,
+                  picker.dataset.defaultBg,
+                  picker.dataset.defaultText
+                );
+              });
+            }
+
+            // Restore custom yarn palette on page load
+            const savedPalette = JSON.parse(localStorage.getItem(PALETTE_STORAGE_KEY) || '{}');
+            Object.entries(savedPalette).forEach(([colorKey, shades]) => {
+              if (shades && shades.bg) {
+                applyColorToPills(colorKey, shades.bg, shades.text);
+              }
+            });
+
     function filterSectionRows(sectionEl) {
           if (!sectionEl) return;
           const query = (sectionEl.querySelector('.filter-text-input')?.value || '').trim().toLowerCase();
@@ -651,6 +804,109 @@
 
               updateOverallProgress();
             }
+
+            const PATTERN_ID = '{{ pattern_id }}';
+
+                function exportPatternProgress() {
+                  const prefix = PATTERN_ID + ':';
+                  const rows = {};
+
+                  for (let i = 0; i < localStorage.length; i++) {
+                    const fullKey = localStorage.key(i);
+                    if (fullKey && fullKey.startsWith(prefix)) {
+                      rows[fullKey.slice(prefix.length)] = localStorage.getItem(fullKey);
+                    }
+                  }
+
+                  const paletteRaw = localStorage.getItem(PALETTE_STORAGE_KEY);
+                  const payload = {
+                    app: 'crochet-pattern-customizer',
+                    version: 1,
+                    pattern_id: PATTERN_ID,
+                    exported_at: new Date().toISOString(),
+                    rows: rows,
+                    palette: paletteRaw ? JSON.parse(paletteRaw) : {}
+                  };
+
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  const slug = PATTERN_ID.replace(/[^a-z0-9-_]+/gi, '_');
+                  a.href = url;
+                  a.download = `${slug}-progress.json`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                }
+
+                function importPatternProgress(event) {
+                  const file = event.target?.files?.[0];
+                  if (!file) return;
+
+                  const reader = new FileReader();
+                  reader.onload = function () {
+                    try {
+                      const data = JSON.parse(String(reader.result || '{}'));
+                      if (!data || typeof data !== 'object' || !data.rows || typeof data.rows !== 'object') {
+                        alert('Invalid progress backup file.');
+                        return;
+                      }
+
+                      if (data.pattern_id && data.pattern_id !== PATTERN_ID) {
+                        const proceed = confirm(
+                          `This backup was exported for pattern "${data.pattern_id}", not "${PATTERN_ID}". Import row states anyway?`
+                        );
+                        if (!proceed) return;
+                      }
+
+                      const prefix = PATTERN_ID + ':';
+
+                      // Clear existing pattern row keys before restoring imported ones
+                      const keysToRemove = [];
+                      for (let i = 0; i < localStorage.length; i++) {
+                        const k = localStorage.key(i);
+                        if (k && k.startsWith(prefix)) keysToRemove.push(k);
+                      }
+                      keysToRemove.forEach(k => localStorage.removeItem(k));
+
+                      Object.entries(data.rows).forEach(([subKey, val]) => {
+                        if (typeof val === 'string') {
+                          localStorage.setItem(prefix + subKey, val);
+                        }
+                      });
+
+                      if (data.palette && typeof data.palette === 'object') {
+                        localStorage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(data.palette));
+                        resetCustomPalette();
+                        Object.entries(data.palette).forEach(([colorKey, shades]) => {
+                          if (shades && shades.bg) {
+                            applyColorToPills(colorKey, shades.bg, shades.text);
+                          }
+                        });
+                      }
+
+                      document.querySelectorAll('.row-item').forEach(rowEl => {
+                        const key = rowEl.dataset.rowKey;
+                        const isDone = localStorage.getItem(key) === '1';
+                        const savedSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
+                        applyRowVisualState(rowEl, savedSts, isDone);
+                      });
+
+                      document.querySelectorAll('.section-card').forEach(sectionEl => {
+                        filterSectionRows(sectionEl);
+                      });
+
+                      updateOverallProgress();
+                      alert('Progress imported successfully.');
+                    } catch (err) {
+                      alert('Could not read JSON file: ' + (err && err.message ? err.message : 'invalid format'));
+                    } finally {
+                      event.target.value = '';
+                    }
+                  };
+                  reader.readAsText(file);
+                }
 
     // Restore saved row + stitch progress on page load
     document.querySelectorAll('.row-item').forEach(rowEl => {
