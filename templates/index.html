@@ -44,7 +44,15 @@
                 {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
               </div>
             </div>
-            <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+            <div style="display: flex; align-items: center; gap: 0.85rem;">
+              <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+              <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
+                    onsubmit="return confirm('Delete {{ p.title }}?');">
+                <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
+                  Delete
+                </button>
+              </form>
+            </div>
           </li>
         {% endfor %}
       </ul>

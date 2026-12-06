@@ -7,54 +7,209 @@
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; }
-    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 1rem; }
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 1rem; }
     label { display: flex; flex-direction: column; font-size: 0.85rem; font-weight: 600; color: #374151; gap: 0.35rem; }
-    select, input { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; }
-    .btn-row { margin-top: 1rem; display: flex; gap: 0.75rem; align-items: center; }
+    select, input { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; background: #fff; }
+    .gauge-details { margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid #f3f4f6; }
+    .gauge-summary { font-size: 0.88rem; font-weight: 600; color: #2563eb; cursor: pointer; user-select: none; list-style: none; display: inline-flex; align-items: center; gap: 0.35rem; }
+    .gauge-summary::-webkit-details-marker { display: none; }
+    .gauge-summary:hover { text-decoration: underline; }
+    .gauge-details[open] .gauge-arrow { transform: rotate(90deg); }
+    .gauge-arrow { display: inline-block; font-size: 0.72rem; transition: transform 0.15s ease; }
+    .gauge-box { margin-top: 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem; }
+    .gauge-hint { margin: 0 0 0.75rem 0; font-size: 0.82rem; color: #64748b; }
+    .btn-row { margin-top: 1.15rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
     button { background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button:hover { opacity: 0.94; }
     .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
     .pattern-note { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1.25rem; font-size: 0.92rem; }
     .warning { background: #fef3c7; color: #92400e; padding: 0.3rem 0.6rem; border-radius: 4px; font-size: 0.82rem; margin-top: 0.35rem; }
-    .row-item { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.65rem 0.5rem; border-bottom: 1px solid #f3f4f6; cursor: pointer; }
-    .row-item.done { opacity: 0.5; text-decoration: line-through; }
-    .row-label { font-weight: 700; min-width: 85px; }
-    .token-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; line-height: 1.5; }
-    .color-pill { display: inline-flex; align-items: center; padding: 0.15rem 0.5rem; border-radius: 5px; font-size: 0.82rem; font-weight: 600; border: 1px solid rgba(0, 0, 0, 0.12); }
-    .repeat-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; background: #f3f4f6; border: 1px solid #d1d5db; border-radius: 6px; padding: 0.1rem 0.4rem; font-size: 0.82rem; font-weight: 600; }
-    .direction-tag { font-size: 0.78rem; color: #6b7280; background: #f3f4f6; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 0.35rem; }
+
+    /* Row & Stitch-by-Stitch Progress Styles */
+    .row-item { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem 0.5rem; border-bottom: 1px solid #f3f4f6; }
+    .row-item.done .row-label { opacity: 0.55; text-decoration: line-through; }
+    .row-item.done .token-flow { opacity: 0.55; }
+    .row-header-toggle { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; user-select: none; min-width: 95px; padding-top: 0.1rem; }
+    .row-label { font-weight: 700; }
+    .token-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.32rem; line-height: 1.5; }
+    .color-pill {
+      display: inline-flex; align-items: center; padding: 0.16rem 0.52rem; border-radius: 5px;
+      font-size: 0.82rem; font-weight: 600; border: 1px solid rgba(0, 0, 0, 0.14);
+      cursor: pointer; user-select: none; transition: transform 0.08s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    }
+    .color-pill:hover { transform: translateY(-1px); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+    .color-pill.pill-done {
+      opacity: 0.38;
+      text-decoration: line-through;
+      box-shadow: none;
+    }
+    .color-pill.pill-current {
+      outline: 2px solid #2563eb;
+      outline-offset: 1px;
+    }
+    .repeat-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; background: #f3f4f6; border: 1px solid #d1d5db; border-radius: 6px; padding: 0.12rem 0.4rem; font-size: 0.82rem; font-weight: 600; }
+    .repeat-pass-tag { font-size: 0.72rem; color: #6b7280; font-weight: 700; margin-right: 0.1rem; }
+    .sts-progress {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      font-size: 0.78rem; font-weight: 600; color: #374151;
+      background: #f3f4f6; border: 1px solid #e5e7eb;
+      padding: 0.12rem 0.5rem; border-radius: 999px; margin-left: 0.25rem;
+    }
+    .sts-progress.in-progress { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+    .sts-progress.complete { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+    .sts-reset-btn {
+      background: none; border: none; color: #6b7280; padding: 0 0.2rem;
+      font-size: 0.82rem; font-weight: 700; cursor: pointer; line-height: 1;
+    }
+    .sts-reset-btn:hover { color: #dc2626; }
+    .direction-tag { font-size: 0.78rem; color: #6b7280; background: #f3f4f6; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 0.2rem; }
+
+    /* Section Filter & Jump-to-Row Bar */
+        .section-toolbar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.6rem;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          border-radius: 8px;
+          padding: 0.65rem 0.85rem;
+          margin: 0.75rem 0 0.85rem 0;
+        }
+        .section-toolbar input[type="number"],
+        .section-toolbar input[type="text"] {
+          padding: 0.38rem 0.6rem;
+          font-size: 0.88rem;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+        }
+        .section-toolbar input[type="number"] { width: 115px; }
+        .section-toolbar input[type="text"] { flex: 1; min-width: 170px; }
+        .toolbar-btn {
+          padding: 0.4rem 0.75rem;
+          font-size: 0.85rem;
+          background: #2563eb;
+          color: #fff;
+          border-radius: 6px;
+        }
+        .toolbar-btn.secondary {
+          background: #fff;
+          color: #374151;
+          border: 1px solid #cbd5e1;
+        }
+        .toolbar-check {
+          display: inline-flex;
+          flex-direction: row;
+          align-items: center;
+          gap: 0.35rem;
+          font-size: 0.85rem;
+          font-weight: 500;
+          color: #374151;
+          cursor: pointer;
+          user-select: none;
+        }
+        .filter-count {
+          font-size: 0.8rem;
+          color: #64748b;
+          margin-left: auto;
+        }
+        .empty-filter-msg {
+          display: none;
+          padding: 1rem 0.5rem;
+          font-size: 0.9rem;
+          color: #6b7280;
+          text-align: center;
+        }
+        @keyframes rowHighlight {
+          0% { background-color: #dbeafe; }
+          100% { background-color: transparent; }
+        }
+        .row-item.jump-highlight {
+          animation: rowHighlight 1.6s ease-out;
+        }
+
+        /* Overall Project Progress Bar */
+            .project-progress-wrap {
+              margin-top: 1rem;
+              padding: 0.85rem 1rem;
+              background: #f8fafc;
+              border: 1px solid #e2e8f0;
+              border-radius: 8px;
+            }
+            .project-progress-header {
+              display: flex;
+              justify-content: space-between;
+              align-items: baseline;
+              flex-wrap: wrap;
+              gap: 0.5rem;
+              margin-bottom: 0.45rem;
+              font-size: 0.88rem;
+            }
+            .project-progress-title {
+              font-weight: 700;
+              color: #1e293b;
+            }
+            .project-progress-stats {
+              color: #475569;
+              font-weight: 600;
+              font-variant-numeric: tabular-nums;
+            }
+            .progress-track {
+              width: 100%;
+              height: 10px;
+              background: #e2e8f0;
+              border-radius: 999px;
+              overflow: hidden;
+            }
+            .progress-fill {
+              height: 100%;
+              width: 0%;
+              background: linear-gradient(90deg, #2563eb, #10b981);
+              border-radius: 999px;
+              transition: width 0.25s ease;
+            }
+
+            .reset-all-btn {
+                  background: #fff;
+                  color: #dc2626;
+                  border: 1px solid #fecaca;
+                  padding: 0.25rem 0.6rem;
+                  font-size: 0.78rem;
+                  font-weight: 600;
+                  border-radius: 6px;
+                  cursor: pointer;
+                }
+                .reset-all-btn:hover {
+                  background: #fef2f2;
+                  border-color: #f87171;
+                }
   </style>
 </head>
 <body>
-    {# Build color lookup dictionary from pattern.colors #}
-      {% set color_map = {} %}
-      {% for c in (pattern.colors or []) %}
-        {% set _ = color_map.update({c.name.lower(): c}) %}
-        {% if c.display_name %}
-          {% set _ = color_map.update({c.display_name.lower(): c}) %}
-        {% endif %}
-      {% endfor %}
+  {# Build per-pattern color lookup dictionary from pattern.colors (including pattern-specific aliases) #}
+  {% set color_map = {} %}
+  {% for c in (pattern.colors or []) %}
+    {% set _ = color_map.update({c.name.lower(): c}) %}
+    {% if c.display_name %}
+      {% set _ = color_map.update({c.display_name.lower(): c}) %}
+    {% endif %}
+    {% for alias in (c.aliases or []) %}
+      {% set _ = color_map.update({alias.lower(): c}) %}
+    {% endfor %}
+  {% endfor %}
 
-      {# Build per-pattern color lookup dictionary from pattern.colors (including pattern-specific aliases) #}
-        {% set color_map = {} %}
-        {% for c in (pattern.colors or []) %}
-          {% set _ = color_map.update({c.name.lower(): c}) %}
-          {% if c.display_name %}
-            {% set _ = color_map.update({c.display_name.lower(): c}) %}
-          {% endif %}
-          {% for alias in (c.aliases or []) %}
-            {% set _ = color_map.update({alias.lower(): c}) %}
-          {% endfor %}
-        {% endfor %}
-
-  {% macro render_badge(tok) %}
-      {% set c = color_map.get((tok.color or '').lower()) %}
-      {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
-      {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
-      <span class="color-pill"
-            style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-        {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
-      </span>
-    {% endmacro %}
+  {% macro render_badge(tok, end_sts) %}
+    {% set c = color_map.get((tok.color or '').lower()) %}
+    {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
+    {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
+    <span class="color-pill"
+          data-end-sts="{{ end_sts }}"
+          title="Click to mark up to stitch {{ end_sts }} complete"
+          onclick="setRowStitchProgress(this, event)"
+          style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+      {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+    </span>
+  {% endmacro %}
 
   <p><a href="/">← Back to Pattern Library</a></p>
 
@@ -62,6 +217,26 @@
     <h1>{{ pattern.title }}</h1>
     {% if pattern.designer %}<p>Designer: <strong>{{ pattern.designer }}</strong></p>{% endif %}
     <span class="badge">{{ pattern.scaling_summary }}</span>
+    <div class="project-progress-wrap" id="project-progress-wrap">
+          <div class="project-progress-header">
+            <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
+            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem;">
+              <span class="project-progress-stats">
+                <span id="overall-rows-done">0</span> / <span id="overall-rows-total">0</span> rows
+                &middot;
+                <span id="overall-sts-done">0</span> / <span id="overall-sts-total">0</span> stitches
+              </span>
+              <button type="button" id="reset-all-progress-btn" class="reset-all-btn"
+                      style="display: none;"
+                      onclick="resetAllProgress()">
+                Reset All Progress
+              </button>
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="overall-progress-fill"></div>
+          </div>
+        </div>
 
     <form method="get" action="/patterns/{{ pattern_id }}" style="margin-top: 1.25rem;">
       <div class="controls-grid">
@@ -74,10 +249,10 @@
         </label>
 
         <label>
-          Handedness
+          Right or Left Handed?
           <select name="handedness">
             <option value="right" {% if config.handedness == "right" %}selected{% endif %}>Right-Handed</option>
-            <option value="left" {% if config.handedness == "left" %}selected{% endif %}>Left-Handed (Mirrored)</option>
+            <option value="left" {% if config.handedness == "left" %}selected{% endif %}>Left-Handed</option>
           </select>
         </label>
 
@@ -93,72 +268,89 @@
 
         <label>
           Target Hook (mm)
-          <input type="number" step="0.25" name="target_hook_mm" placeholder="e.g. 4.0"
-                 value="{{ config.target_hook_mm if config.target_hook_mm is not none else '' }}" />
-        </label>
-
-        <label>
-          Your Swatch Stitches (optional)
-          <input type="number" step="0.5" name="user_gauge_sts" placeholder="Leave blank for CYC default"
-                 value="{{ config.user_gauge_sts if config.user_gauge_sts is not none else '' }}" />
-        </label>
-
-        <label>
-          Your Swatch Rows (optional)
-          <input type="number" step="0.5" name="user_gauge_rows" placeholder="Optional"
-                 value="{{ config.user_gauge_rows if config.user_gauge_rows is not none else '' }}" />
-        </label>
-
-        <label>
-          Swatch Size (inches)
-          <input type="number" step="0.5" name="user_swatch_size_inches"
-                 value="{{ config.user_swatch_size_inches }}" />
+          <input type="number" step="0.25" min="0.25" max="35" name="target_hook_mm" placeholder="e.g. 4.0"
+                 value="{{ config.target_hook_mm if (config.target_hook_mm is not none and config.target_hook_mm >= 0.25) else '' }}" />
         </label>
       </div>
 
+      {% set has_custom_gauge = (config.user_gauge_sts is not none) or (config.user_gauge_rows is not none) %}
+      <details class="gauge-details" {% if has_custom_gauge %}open{% endif %}>
+        <summary class="gauge-summary">
+          <span class="gauge-arrow">▶</span>
+          {{ "Custom Swatch Gauge (Active)" if has_custom_gauge else "+ Add custom swatch gauge (optional)" }}
+        </summary>
+        <div class="gauge-box">
+          <p class="gauge-hint">
+            Measure a test swatch with your chosen yarn and hook to calculate exact finished dimensions and yardage. Leave blank to use standard Craft Yarn Council averages.
+          </p>
+          <div class="controls-grid">
+            <label>
+              Your Swatch # of Stitches
+              <input type="number" step="0.5" min="1" name="user_gauge_sts" placeholder="Leave blank for default"
+                     value="{{ config.user_gauge_sts if config.user_gauge_sts is not none else '' }}" />
+            </label>
+
+            <label>
+              Your Swatch # of Rows
+              <input type="number" step="0.5" min="1" name="user_gauge_rows" placeholder="Leave blank for default"
+                     value="{{ config.user_gauge_rows if config.user_gauge_rows is not none else '' }}" />
+            </label>
+
+            <label>
+              Swatch Size (inches)
+              <input type="number" step="0.5" min="1" name="user_swatch_size_inches"
+                     value="{{ config.user_swatch_size_inches }}" />
+            </label>
+          </div>
+        </div>
+      </details>
+
       <div class="btn-row">
         <button type="submit">Update Pattern</button>
+        <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
+                style="background: #059669;">
+          Download Printable PDF
+        </button>
         <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
       </div>
     </form>
   </div>
 
   <div class="card">
-      <h2>Scaled Supplies</h2>
-      <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
-        {% for s in pattern.supplies %}
-          <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
-            {% if s.item_type == "yarn" %}
-              {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
-              {% if c or s.pill_color %}
-                <span class="color-pill"
-                      style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-                  {{ c.name if c else s.pill_color }}
-                </span>
-              {% endif %}
-              <strong>{{ s.name }}</strong>
-              {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
-              {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
-              {% if s.scaled_quantity is not none %}
-                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
-              {% endif %}
-
-            {% elif s.item_type == "hook" %}
-              <strong>Crochet Hook</strong>
-              {% if s.scaled_quantity is not none %}
-                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
-              {% endif %}
-
-            {% else %}
-              <strong>{{ s.name }}</strong>
-              {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
-                <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
-              {% endif %}
+    <h2>Supplies List</h2>
+    <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+      {% for s in pattern.supplies %}
+        <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
+          {% if s.item_type == "yarn" %}
+            {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+            {% if c or s.pill_color %}
+              <span class="color-pill" style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+                {{ c.name if c else s.pill_color }}
+              </span>
             {% endif %}
-          </li>
-        {% endfor %}
-      </ul>
-    </div>
+            <strong>{{ s.name }}</strong>
+            {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
+            {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
+            {% if s.scaled_quantity is not none %}
+              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
+            {% endif %}
+
+          {% elif s.item_type == "hook" %}
+            <strong>Crochet Hook</strong>
+            {% if s.scaled_quantity is not none %}
+              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
+            {% endif %}
+
+          {% else %}
+            <strong>{{ s.name }}</strong>
+            {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
+              <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+            {% endif %}
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
 
   {# Top Global Stitch Callout Box #}
   {% if pattern.pattern_note or pattern.default_stitch %}
@@ -169,59 +361,305 @@
   {% endif %}
 
   {% for sec in pattern.sections %}
-    <div class="card">
-      <h2>{{ sec.name }} {% if sec.make_quantity > 1 %}(Make {{ sec.make_quantity }}){% endif %}</h2>
-      {% for row in sec.rows %}
-        <div class="row-item" data-row-key="{{ pattern_id }}:{{ sec.name }}:{{ row.row_number }}" onclick="toggleRow(this)">
-          <input type="checkbox" onclick="event.stopPropagation(); toggleRow(this.parentElement);" />
-          <span class="row-label">{{ row.row_label }}</span>
-          <div style="flex: 1;">
-            <div class="token-flow">
-              {% if row.tokens %}
-                {% for tok in row.tokens %}
-                  {% if tok.kind == "stitch" %}
-                    {{ render_badge(tok) }}
-                  {% elif tok.kind == "repeat" %}
-                    <span class="repeat-group">
-                      [
-                      {% for inner in tok.sequence %}
-                        {{ render_badge(inner) }}
-                      {% endfor %}
-                      ] &times; {{ tok.times }}
-                    </span>
-                  {% endif %}
-                {% endfor %}
-              {% else %}
-                {{ row.instruction_text }}
-              {% endif %}
-
-              {% if row.expected_stitch_count is not none %}<strong>({{ row.expected_stitch_count }})</strong>{% endif %}
-              {% if row.directional_side %}<span class="direction-tag">{{ row.directional_side }}</span>{% endif %}
-            </div>
-            {% if row.notes %}<div style="font-size: 0.85rem; color: #4b5563; margin-top: 0.25rem;"><em>Note: {{ row.notes }}</em></div>{% endif %}
-            {% if row.parse_warning %}<div class="warning">⚠ {{ row.parse_warning }}</div>{% endif %}
-          </div>
+      <div class="card section-card">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem;">
+          <h2 style="margin: 0;">{{ sec.name }} {% if sec.make_quantity > 1 %}(Make {{ sec.make_quantity }}){% endif %}</h2>
+          <span style="font-size: 0.8rem; color: #6b7280;">Tip: Click any color block inside a row to track stitch progress</span>
         </div>
-      {% endfor %}
-    </div>
-  {% endfor %}
+
+        <div class="section-toolbar">
+          <input type="number" min="1" class="jump-row-input" placeholder="Jump to row #"
+                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); jumpToRow(this.closest('.section-card')); }" />
+          <button type="button" class="toolbar-btn" onclick="jumpToRow(this.closest('.section-card'))">Go</button>
+
+          <input type="text" class="filter-text-input" placeholder="Filter by color, stitch, or row..."
+                 oninput="filterSectionRows(this.closest('.section-card'))" />
+
+          <label class="toolbar-check">
+            <input type="checkbox" class="hide-done-input" onchange="filterSectionRows(this.closest('.section-card'))" />
+            Hide completed
+          </label>
+
+          <button type="button" class="toolbar-btn secondary" onclick="clearSectionFilters(this.closest('.section-card'))">Clear</button>
+          <span class="filter-count">Showing {{ sec.rows|length }} of {{ sec.rows|length }} rows</span>
+        </div>
+
+        {% for row in sec.rows %}
+          {% set ns = namespace(cum_sts=0) %}
+          <div class="row-item"
+               data-row-key="{{ pattern_id }}:{{ sec.name }}:{{ row.row_number }}"
+               data-row-num="{{ row.row_number }}"
+               data-total-sts="{{ row.expected_stitch_count or 0 }}">
+            <span class="row-header-toggle" onclick="toggleRow(this.parentElement)">
+              <input type="checkbox" onclick="event.stopPropagation(); toggleRow(this.closest('.row-item'));" />
+              <span class="row-label">{{ row.row_label }}</span>
+            </span>
+
+            <div style="flex: 1;">
+              <div class="token-flow">
+                {% if row.tokens %}
+                  {% for tok in row.tokens %}
+                    {% if tok.kind == "stitch" %}
+                      {% set ns.cum_sts = ns.cum_sts + (0 if tok.is_join else tok.count) %}
+                      {{ render_badge(tok, ns.cum_sts) }}
+                    {% elif tok.kind == "repeat" %}
+                      <span class="repeat-group">
+                        [
+                        {% for inner in tok.sequence %}
+                          {% set ns.cum_sts = ns.cum_sts + (0 if inner.is_join else inner.count) %}
+                          {{ render_badge(inner, ns.cum_sts) }}
+                        {% endfor %}
+                        ] &times; {{ tok.times }}
+                        {% if tok.times > 1 %}
+                          {% set pass_ns = namespace(pass_sts=0) %}
+                          {% for inner in tok.sequence %}
+                            {% set pass_ns.pass_sts = pass_ns.pass_sts + (0 if inner.is_join else inner.count) %}
+                          {% endfor %}
+                          {% set ns.cum_sts = ns.cum_sts + (pass_ns.pass_sts * (tok.times - 1)) %}
+                        {% endif %}
+                      </span>
+                    {% endif %}
+                  {% endfor %}
+                {% else %}
+                  {{ row.instruction_text }}
+                {% endif %}
+
+                {% set total_sts = row.expected_stitch_count if row.expected_stitch_count is not none else ns.cum_sts %}
+                {% if total_sts > 0 %}
+                  <span class="sts-progress" data-total="{{ total_sts }}">
+                    <span class="sts-count">0</span> / {{ total_sts }} sts
+                    <button type="button" class="sts-reset-btn" title="Reset row stitch progress"
+                            style="display: none;"
+                            onclick="resetRowStitchProgress(this.closest('.row-item'), event)">↺</button>
+                  </span>
+                {% endif %}
+
+                {% if row.directional_side %}<span class="direction-tag">{{ row.directional_side }}</span>{% endif %}
+              </div>
+              {% if row.notes %}<div style="font-size: 0.85rem; color: #4b5563; margin-top: 0.25rem;"><em>Note: {{ row.notes }}</em></div>{% endif %}
+              {% if row.parse_warning %}<div class="warning">⚠ {{ row.parse_warning }}</div>{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+
+        <div class="empty-filter-msg">No rows match the current filter in this section.</div>
+      </div>
+    {% endfor %}
+
 
   <script>
-    function toggleRow(rowEl) {
+    function applyRowVisualState(rowEl, completedSts, isDone) {
       const cb = rowEl.querySelector('input[type="checkbox"]');
-      const key = rowEl.dataset.rowKey;
-      const isDone = !rowEl.classList.contains('done');
+      const pills = Array.from(rowEl.querySelectorAll('.token-flow .color-pill'));
+      const badge = rowEl.querySelector('.sts-progress');
+      const countEl = rowEl.querySelector('.sts-count');
+      const resetBtn = rowEl.querySelector('.sts-reset-btn');
+      const totalSts = badge ? parseInt(badge.dataset.total, 10) : 0;
+
+      const effectiveSts = isDone ? totalSts : completedSts;
+
       rowEl.classList.toggle('done', isDone);
-      cb.checked = isDone;
-      localStorage.setItem(key, isDone ? '1' : '0');
+      if (cb) cb.checked = isDone;
+
+      let nextFound = false;
+      pills.forEach(pill => {
+        const endSts = parseInt(pill.dataset.endSts || '0', 10);
+        const pillDone = isDone || (effectiveSts > 0 && endSts <= effectiveSts);
+        pill.classList.toggle('pill-done', pillDone);
+        pill.classList.remove('pill-current');
+        if (!isDone && effectiveSts > 0 && !pillDone && !nextFound) {
+          pill.classList.add('pill-current');
+          nextFound = true;
+        }
+      });
+
+      if (badge && countEl) {
+        countEl.textContent = String(effectiveSts);
+        badge.classList.toggle('complete', isDone || (totalSts > 0 && effectiveSts >= totalSts));
+        badge.classList.toggle('in-progress', !isDone && effectiveSts > 0 && effectiveSts < totalSts);
+        if (resetBtn) {
+          resetBtn.style.display = (effectiveSts > 0 || isDone) ? 'inline-block' : 'none';
+        }
+      }
     }
 
+    function setRowStitchProgress(pillEl, event) {
+          event.stopPropagation();
+          const rowEl = pillEl.closest('.row-item');
+          const key = rowEl.dataset.rowKey;
+          const pills = Array.from(rowEl.querySelectorAll('.token-flow .color-pill'));
+          const clickedIdx = pills.indexOf(pillEl);
+          const clickedEndSts = parseInt(pillEl.dataset.endSts || '0', 10);
+          const currentSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
+
+          let nextSts = clickedEndSts;
+          if (clickedEndSts === currentSts) {
+            nextSts = clickedIdx > 0 ? parseInt(pills[clickedIdx - 1].dataset.endSts || '0', 10) : 0;
+          }
+
+          const badge = rowEl.querySelector('.sts-progress');
+          const totalSts = badge ? parseInt(badge.dataset.total, 10) : 0;
+          const isDone = totalSts > 0 && nextSts >= totalSts;
+
+          localStorage.setItem(key + ':sts', String(nextSts));
+          localStorage.setItem(key, isDone ? '1' : '0');
+          applyRowVisualState(rowEl, nextSts, isDone);
+          filterSectionRows(rowEl.closest('.section-card'));
+          updateOverallProgress();
+        }
+
+        function resetRowStitchProgress(rowEl, event) {
+          if (event) event.stopPropagation();
+          const key = rowEl.dataset.rowKey;
+          localStorage.setItem(key + ':sts', '0');
+          localStorage.setItem(key, '0');
+          applyRowVisualState(rowEl, 0, false);
+          filterSectionRows(rowEl.closest('.section-card'));
+          updateOverallProgress();
+        }
+
+        function toggleRow(rowEl) {
+          const key = rowEl.dataset.rowKey;
+          const isDone = !rowEl.classList.contains('done');
+          const badge = rowEl.querySelector('.sts-progress');
+          const totalSts = badge ? parseInt(badge.dataset.total, 10) : 0;
+          const nextSts = isDone ? totalSts : 0;
+
+          localStorage.setItem(key, isDone ? '1' : '0');
+          localStorage.setItem(key + ':sts', String(nextSts));
+          applyRowVisualState(rowEl, nextSts, isDone);
+          filterSectionRows(rowEl.closest('.section-card'));
+          updateOverallProgress();
+        }
+
+        function updateOverallProgress() {
+              const rows = Array.from(document.querySelectorAll('.row-item'));
+              let totalRows = 0;
+              let doneRows = 0;
+              let totalSts = 0;
+              let doneSts = 0;
+
+              rows.forEach(rowEl => {
+                const badge = rowEl.querySelector('.sts-progress');
+                const rowTotalSts = badge ? parseInt(badge.dataset.total || '0', 10) : parseInt(rowEl.dataset.totalSts || '0', 10);
+                const isDone = rowEl.classList.contains('done');
+                const currentSts = isDone
+                  ? rowTotalSts
+                  : parseInt(rowEl.querySelector('.sts-count')?.textContent || '0', 10);
+
+                totalRows += 1;
+                if (isDone) doneRows += 1;
+                totalSts += rowTotalSts;
+                doneSts += Math.min(currentSts, rowTotalSts);
+              });
+
+              const pct = totalSts > 0
+                ? Math.round((doneSts / totalSts) * 1000) / 10
+                : (totalRows > 0 ? Math.round((doneRows / totalRows) * 1000) / 10 : 0);
+
+              const pctEl = document.getElementById('overall-pct');
+              const rowsDoneEl = document.getElementById('overall-rows-done');
+              const rowsTotalEl = document.getElementById('overall-rows-total');
+              const stsDoneEl = document.getElementById('overall-sts-done');
+              const stsTotalEl = document.getElementById('overall-sts-total');
+              const fillEl = document.getElementById('overall-progress-fill');
+              const resetAllBtn = document.getElementById('reset-all-progress-btn');
+
+              if (pctEl) pctEl.textContent = `${pct}%`;
+              if (rowsDoneEl) rowsDoneEl.textContent = doneRows.toLocaleString();
+              if (rowsTotalEl) rowsTotalEl.textContent = totalRows.toLocaleString();
+              if (stsDoneEl) stsDoneEl.textContent = doneSts.toLocaleString();
+              if (stsTotalEl) stsTotalEl.textContent = totalSts.toLocaleString();
+              if (fillEl) fillEl.style.width = `${Math.min(100, pct)}%`;
+              if (resetAllBtn) {
+                resetAllBtn.style.display = (doneSts > 0 || doneRows > 0) ? 'inline-block' : 'none';
+              }
+        }
+
+    function filterSectionRows(sectionEl) {
+          if (!sectionEl) return;
+          const query = (sectionEl.querySelector('.filter-text-input')?.value || '').trim().toLowerCase();
+          const hideDone = sectionEl.querySelector('.hide-done-input')?.checked || false;
+          const rows = Array.from(sectionEl.querySelectorAll('.row-item'));
+          let visibleCount = 0;
+
+          rows.forEach(rowEl => {
+            const isDone = rowEl.classList.contains('done');
+            const textMatches = !query || rowEl.textContent.toLowerCase().includes(query);
+            const visible = textMatches && (!hideDone || !isDone);
+            rowEl.style.display = visible ? 'flex' : 'none';
+            if (visible) visibleCount += 1;
+          });
+
+          const countEl = sectionEl.querySelector('.filter-count');
+          if (countEl) {
+            countEl.textContent = `Showing ${visibleCount} of ${rows.length} rows`;
+          }
+          const emptyEl = sectionEl.querySelector('.empty-filter-msg');
+          if (emptyEl) {
+            emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
+          }
+        }
+
+        function jumpToRow(sectionEl) {
+          const input = sectionEl.querySelector('.jump-row-input');
+          const targetNum = parseInt(input?.value || '', 10);
+          if (!targetNum) return;
+
+          const targetRow = sectionEl.querySelector(`.row-item[data-row-num="${targetNum}"]`);
+          if (!targetRow) {
+            input.setCustomValidity(`Row ${targetNum} not found in this section`);
+            input.reportValidity();
+            setTimeout(() => input.setCustomValidity(''), 1500);
+            return;
+          }
+
+          // Ensure the target row is visible even if filters were hiding it
+          if (targetRow.style.display === 'none') {
+            clearSectionFilters(sectionEl);
+          }
+
+          targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          targetRow.classList.remove('jump-highlight');
+          void targetRow.offsetWidth; // restart CSS animation on repeated jumps
+          targetRow.classList.add('jump-highlight');
+        }
+
+        function clearSectionFilters(sectionEl) {
+          const textInput = sectionEl.querySelector('.filter-text-input');
+          const hideInput = sectionEl.querySelector('.hide-done-input');
+          const jumpInput = sectionEl.querySelector('.jump-row-input');
+          if (textInput) textInput.value = '';
+          if (hideInput) hideInput.checked = false;
+          if (jumpInput) jumpInput.value = '';
+          filterSectionRows(sectionEl);
+        }
+
+        function resetAllProgress() {
+              if (!confirm('Reset all row and stitch progress for this pattern?')) return;
+
+              document.querySelectorAll('.row-item').forEach(rowEl => {
+                const key = rowEl.dataset.rowKey;
+                localStorage.removeItem(key);
+                localStorage.removeItem(key + ':sts');
+                applyRowVisualState(rowEl, 0, false);
+              });
+
+              document.querySelectorAll('.section-card').forEach(sectionEl => {
+                filterSectionRows(sectionEl);
+              });
+
+              updateOverallProgress();
+            }
+
+    // Restore saved row + stitch progress on page load
     document.querySelectorAll('.row-item').forEach(rowEl => {
-      if (localStorage.getItem(rowEl.dataset.rowKey) === '1') {
-        rowEl.classList.add('done');
-        rowEl.querySelector('input[type="checkbox"]').checked = true;
-      }
+      const key = rowEl.dataset.rowKey;
+      const isDone = localStorage.getItem(key) === '1';
+      const savedSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
+      applyRowVisualState(rowEl, savedSts, isDone);
     });
+    updateOverallProgress();
   </script>
 </body>
 </html>

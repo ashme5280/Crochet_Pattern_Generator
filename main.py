@@ -1,9 +1,9 @@
+import re
 import uuid
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -13,6 +13,7 @@ from database import get_db
 from models.pattern import Pattern, build_pattern_orm
 from schemas.pattern_ast import Terminology
 from services.pattern_compiler import Handedness, RenderConfig, compile_pattern
+from services.pdf_exporter import render_customized_pattern_pdf
 from services.pdf_parser import parse_pdf_with_cache
 from services.repository import get_pattern_ast
 
@@ -29,6 +30,16 @@ def _optional_float(val: str | None) -> float | None:
     if val is None or val.strip() == "":
         return None
     return float(val)
+
+
+def _parse_optional_hook(raw: str | float | None) -> float | None:
+    """Reject <= 0 hook sizes as None and clamp valid sizes to [0.25, 35.0] mm."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    val = float(raw)
+    if val <= 0:
+        return None
+    return max(0.25, min(35.0, val))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -93,7 +104,7 @@ async def view_pattern(
         terminology=terminology,
         handedness=handedness,
         target_yarn_weight=target_yarn_weight or None,
-        target_hook_mm=_optional_float(target_hook_mm),
+        target_hook_mm=_parse_optional_hook(target_hook_mm),
         user_gauge_sts=_optional_float(user_gauge_sts),
         user_gauge_rows=_optional_float(user_gauge_rows),
         user_swatch_size_inches=user_swatch_size_inches,
@@ -111,6 +122,45 @@ async def view_pattern(
     )
 
 
+@app.get("/patterns/{pattern_id}/pdf")
+async def download_pattern_pdf(
+    pattern_id: uuid.UUID,
+    terminology: Terminology = Terminology.US,
+    handedness: Handedness = "right",
+    target_yarn_weight: str | None = None,
+    target_hook_mm: str | None = None,
+    user_gauge_sts: str | None = None,
+    user_gauge_rows: str | None = None,
+    user_swatch_size_inches: float = 4.0,
+    db: AsyncSession = Depends(get_db),
+):
+    """Export the customized pattern and scaled supplies as a printable PDF."""
+    pattern_ast = await get_pattern_ast(db, pattern_id)
+    if pattern_ast is None:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+
+    config = RenderConfig(
+        terminology=terminology,
+        handedness=handedness,
+        target_yarn_weight=target_yarn_weight or None,
+        target_hook_mm=_parse_optional_hook(target_hook_mm),
+        user_gauge_sts=_optional_float(user_gauge_sts),
+        user_gauge_rows=_optional_float(user_gauge_rows),
+        user_swatch_size_inches=user_swatch_size_inches,
+    )
+    compiled = compile_pattern(pattern_ast, config)
+    pdf_bytes = render_customized_pattern_pdf(compiled, config)
+
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", compiled.title).strip("_") or "pattern"
+    filename = f"{safe_slug}_{config.terminology.value}_{config.handedness}.pdf"
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.post("/api/patterns/{pattern_id}/compile")
 async def api_compile_pattern(
     pattern_id: uuid.UUID,
@@ -123,3 +173,12 @@ async def api_compile_pattern(
         raise HTTPException(status_code=404, detail="Pattern not found.")
 
     return compile_pattern(pattern_ast, config)
+
+
+@app.post("/patterns/{pattern_id}/delete")
+async def delete_pattern(pattern_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    db_pattern = await db.get(Pattern, pattern_id)
+    if db_pattern:
+        await db.delete(db_pattern)
+        await db.commit()
+    return RedirectResponse(url="/", status_code=303)
