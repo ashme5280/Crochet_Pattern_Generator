@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ pattern.title }} — Customized Pattern</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; }
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 1rem; }
+    label { display: flex; flex-direction: column; font-size: 0.85rem; font-weight: 600; color: #374151; gap: 0.35rem; }
+    select, input { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; }
+    .btn-row { margin-top: 1rem; display: flex; gap: 0.75rem; align-items: center; }
+    button { background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+    .pattern-note { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1.25rem; font-size: 0.92rem; }
+    .warning { background: #fef3c7; color: #92400e; padding: 0.3rem 0.6rem; border-radius: 4px; font-size: 0.82rem; margin-top: 0.35rem; }
+    .row-item { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.65rem 0.5rem; border-bottom: 1px solid #f3f4f6; cursor: pointer; }
+    .row-item.done { opacity: 0.5; text-decoration: line-through; }
+    .row-label { font-weight: 700; min-width: 85px; }
+    .token-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; line-height: 1.5; }
+    .color-pill { display: inline-flex; align-items: center; padding: 0.15rem 0.5rem; border-radius: 5px; font-size: 0.82rem; font-weight: 600; border: 1px solid rgba(0, 0, 0, 0.12); }
+    .repeat-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; background: #f3f4f6; border: 1px solid #d1d5db; border-radius: 6px; padding: 0.1rem 0.4rem; font-size: 0.82rem; font-weight: 600; }
+    .direction-tag { font-size: 0.78rem; color: #6b7280; background: #f3f4f6; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 0.35rem; }
+  </style>
+</head>
+<body>
+    {# Build color lookup dictionary from pattern.colors #}
+      {% set color_map = {} %}
+      {% for c in (pattern.colors or []) %}
+        {% set _ = color_map.update({c.name.lower(): c}) %}
+        {% if c.display_name %}
+          {% set _ = color_map.update({c.display_name.lower(): c}) %}
+        {% endif %}
+      {% endfor %}
+
+      {# Build per-pattern color lookup dictionary from pattern.colors (including pattern-specific aliases) #}
+        {% set color_map = {} %}
+        {% for c in (pattern.colors or []) %}
+          {% set _ = color_map.update({c.name.lower(): c}) %}
+          {% if c.display_name %}
+            {% set _ = color_map.update({c.display_name.lower(): c}) %}
+          {% endif %}
+          {% for alias in (c.aliases or []) %}
+            {% set _ = color_map.update({alias.lower(): c}) %}
+          {% endfor %}
+        {% endfor %}
+
+  {% macro render_badge(tok) %}
+      {% set c = color_map.get((tok.color or '').lower()) %}
+      {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
+      {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
+      <span class="color-pill"
+            style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+        {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+      </span>
+    {% endmacro %}
+
+  <p><a href="/">← Back to Pattern Library</a></p>
+
+  <div class="card">
+    <h1>{{ pattern.title }}</h1>
+    {% if pattern.designer %}<p>Designer: <strong>{{ pattern.designer }}</strong></p>{% endif %}
+    <span class="badge">{{ pattern.scaling_summary }}</span>
+
+    <form method="get" action="/patterns/{{ pattern_id }}" style="margin-top: 1.25rem;">
+      <div class="controls-grid">
+        <label>
+          Terminology
+          <select name="terminology">
+            <option value="US" {% if config.terminology.value == "US" %}selected{% endif %}>US Terms</option>
+            <option value="UK" {% if config.terminology.value == "UK" %}selected{% endif %}>UK Terms</option>
+          </select>
+        </label>
+
+        <label>
+          Handedness
+          <select name="handedness">
+            <option value="right" {% if config.handedness == "right" %}selected{% endif %}>Right-Handed</option>
+            <option value="left" {% if config.handedness == "left" %}selected{% endif %}>Left-Handed (Mirrored)</option>
+          </select>
+        </label>
+
+        <label>
+          Target Yarn Weight
+          <select name="target_yarn_weight">
+            <option value="">Keep Original</option>
+            {% for w in ["Lace", "Fingering", "Sport", "DK", "Worsted", "Bulky", "Super Bulky"] %}
+              <option value="{{ w }}" {% if config.target_yarn_weight == w %}selected{% endif %}>{{ w }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Target Hook (mm)
+          <input type="number" step="0.25" name="target_hook_mm" placeholder="e.g. 4.0"
+                 value="{{ config.target_hook_mm if config.target_hook_mm is not none else '' }}" />
+        </label>
+
+        <label>
+          Your Swatch Stitches (optional)
+          <input type="number" step="0.5" name="user_gauge_sts" placeholder="Leave blank for CYC default"
+                 value="{{ config.user_gauge_sts if config.user_gauge_sts is not none else '' }}" />
+        </label>
+
+        <label>
+          Your Swatch Rows (optional)
+          <input type="number" step="0.5" name="user_gauge_rows" placeholder="Optional"
+                 value="{{ config.user_gauge_rows if config.user_gauge_rows is not none else '' }}" />
+        </label>
+
+        <label>
+          Swatch Size (inches)
+          <input type="number" step="0.5" name="user_swatch_size_inches"
+                 value="{{ config.user_swatch_size_inches }}" />
+        </label>
+      </div>
+
+      <div class="btn-row">
+        <button type="submit">Update Pattern</button>
+        <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+      <h2>Scaled Supplies</h2>
+      <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+        {% for s in pattern.supplies %}
+          <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
+            {% if s.item_type == "yarn" %}
+              {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+              {% if c or s.pill_color %}
+                <span class="color-pill"
+                      style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+                  {{ c.name if c else s.pill_color }}
+                </span>
+              {% endif %}
+              <strong>{{ s.name }}</strong>
+              {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
+              {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
+              {% if s.scaled_quantity is not none %}
+                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
+              {% endif %}
+
+            {% elif s.item_type == "hook" %}
+              <strong>Crochet Hook</strong>
+              {% if s.scaled_quantity is not none %}
+                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
+              {% endif %}
+
+            {% else %}
+              <strong>{{ s.name }}</strong>
+              {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
+                <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+              {% endif %}
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+  {# Top Global Stitch Callout Box #}
+  {% if pattern.pattern_note or pattern.default_stitch %}
+    <div class="pattern-note">
+      <strong>Pattern Note:</strong>
+      {{ pattern.pattern_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".") }}
+    </div>
+  {% endif %}
+
+  {% for sec in pattern.sections %}
+    <div class="card">
+      <h2>{{ sec.name }} {% if sec.make_quantity > 1 %}(Make {{ sec.make_quantity }}){% endif %}</h2>
+      {% for row in sec.rows %}
+        <div class="row-item" data-row-key="{{ pattern_id }}:{{ sec.name }}:{{ row.row_number }}" onclick="toggleRow(this)">
+          <input type="checkbox" onclick="event.stopPropagation(); toggleRow(this.parentElement);" />
+          <span class="row-label">{{ row.row_label }}</span>
+          <div style="flex: 1;">
+            <div class="token-flow">
+              {% if row.tokens %}
+                {% for tok in row.tokens %}
+                  {% if tok.kind == "stitch" %}
+                    {{ render_badge(tok) }}
+                  {% elif tok.kind == "repeat" %}
+                    <span class="repeat-group">
+                      [
+                      {% for inner in tok.sequence %}
+                        {{ render_badge(inner) }}
+                      {% endfor %}
+                      ] &times; {{ tok.times }}
+                    </span>
+                  {% endif %}
+                {% endfor %}
+              {% else %}
+                {{ row.instruction_text }}
+              {% endif %}
+
+              {% if row.expected_stitch_count is not none %}<strong>({{ row.expected_stitch_count }})</strong>{% endif %}
+              {% if row.directional_side %}<span class="direction-tag">{{ row.directional_side }}</span>{% endif %}
+            </div>
+            {% if row.notes %}<div style="font-size: 0.85rem; color: #4b5563; margin-top: 0.25rem;"><em>Note: {{ row.notes }}</em></div>{% endif %}
+            {% if row.parse_warning %}<div class="warning">⚠ {{ row.parse_warning }}</div>{% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endfor %}
+
+  <script>
+    function toggleRow(rowEl) {
+      const cb = rowEl.querySelector('input[type="checkbox"]');
+      const key = rowEl.dataset.rowKey;
+      const isDone = !rowEl.classList.contains('done');
+      rowEl.classList.toggle('done', isDone);
+      cb.checked = isDone;
+      localStorage.setItem(key, isDone ? '1' : '0');
+    }
+
+    document.querySelectorAll('.row-item').forEach(rowEl => {
+      if (localStorage.getItem(rowEl.dataset.rowKey) === '1') {
+        rowEl.classList.add('done');
+        rowEl.querySelector('input[type="checkbox"]').checked = true;
+      }
+    });
+  </script>
+</body>
+</html>

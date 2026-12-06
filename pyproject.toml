@@ -1,0 +1,26 @@
+[project]
+name = "pattern-generator"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "ashme5280", email = "ashme5280@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi[standard]>=0.165.2",
+    "openai>=3.65.0",
+    "pydantic>=2.14.4",
+    "pymupdf>=2.2",
+    "python-dotenv>=1.2.4",
+    "sqlalchemy[asyncio]>=2.1.10",
+]
+
+[project.scripts]
+pattern-generator = "pattern_generator:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"

@@ -1,0 +1,28 @@
+# Secrets & local environment
+.env
+.env.*
+
+# Local PDF parse cache & uploads
+.cache/
+uploads/
+fixtures/
+*.pdf
+
+# IDE & OS files
+.zed/
+.idea/
+.vscode/
+.DS_Store
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+*.py[cod]
+*$py.class
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/

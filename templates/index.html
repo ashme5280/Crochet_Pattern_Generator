@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crochet Pattern Customizer</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    h1, h2 { margin-top: 0; }
+    .upload-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+    button { background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    ul.pattern-list { list-style: none; padding: 0; margin: 0; }
+    ul.pattern-list li { display: flex; justify-content: space-between; align-items: center; padding: 0.85rem 0; border-bottom: 1px solid #f3f4f6; }
+    ul.pattern-list li:last-child { border-bottom: none; }
+    a.pattern-link { font-weight: 600; color: #2563eb; text-decoration: none; }
+    a.pattern-link:hover { text-decoration: underline; }
+    .meta { font-size: 0.85rem; color: #6b7280; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Crochet Pattern Customizer</h1>
+    <p class="meta">Upload a PDF crochet pattern to convert terminology (US/UK), flip handedness, or rescale for your yarn and swatch gauge.</p>
+    <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
+      <input type="file" name="file" accept=".pdf" required />
+      <button type="submit">Upload & Parse PDF</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Saved Patterns</h2>
+    {% if patterns %}
+      <ul class="pattern-list">
+        {% for p in patterns %}
+          <li>
+            <div>
+              <a href="/patterns/{{ p.id }}" class="pattern-link">{{ p.title }}</a>
+              <div class="meta">
+                {% if p.designer %}by {{ p.designer }} · {% endif %}
+                Source: {{ p.source_terminology.value }}
+                {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
+                {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
+              </div>
+            </div>
+            <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="meta">No patterns uploaded yet. Upload your first PDF above!</p>
+    {% endif %}
+  </div>
+</body>
+</html>
