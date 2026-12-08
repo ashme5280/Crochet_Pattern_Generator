@@ -6,7 +6,23 @@
   <title>{{ pattern.title }} — Customized Pattern</title>
   <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_view.css') }}" />
 </head>
-<body id="pattern-app" data-pattern-id="{{ pattern_id }}">
+<body
+  id="pattern-app"
+  data-pattern-id="{{ pattern_id }}"
+  data-customer-id="{{ customer.id }}"
+  data-progress-url="/api/patterns/{{ pattern_id }}/progress"
+>
+  <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
+    <a href="/" style="color:#2563eb; text-decoration:none; font-weight:600;">&larr; Back to Pattern Library</a>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+      <span id="progress-sync-status" style="font-size:0.82rem; color:#6b7280;" aria-live="polite">Saved</span>
+      <span style="font-size:0.85rem; color:#6b7280;">{{ customer.display_name or customer.email }}</span>
+      <form action="/auth/logout" method="post" style="margin:0;">
+        <button type="submit" class="toolbar-btn secondary">Sign Out</button>
+      </form>
+    </div>
+  </header>
+
   {# Build per-pattern color lookup dictionary from pattern.colors (including pattern-specific aliases) #}
   {% set color_map = {} %}
   {% for c in (pattern.colors or []) %}
@@ -20,55 +36,54 @@
   {% endfor %}
 
   {% macro render_badge(tok, end_sts) %}
-      {% set c = color_map.get((tok.color or '').lower()) %}
-      {% set color_key = (c.name if c else (tok.color or '')).lower() %}
-      {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
-      {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
-      <span class="color-pill"
-            data-color-key="{{ color_key }}"
-            data-end-sts="{{ end_sts }}"
-            title="Click to mark up to stitch {{ end_sts }} complete"
-            onclick="setRowStitchProgress(this, event)"
-            style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-        {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
-      </span>
-    {% endmacro %}
-  <p><a href="/">← Back to Pattern Library</a></p>
+    {% set c = color_map.get((tok.color or '').lower()) %}
+    {% set color_key = (c.name if c else (tok.color or '')).lower() %}
+    {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
+    {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
+    <span class="color-pill"
+          data-color-key="{{ color_key }}"
+          data-end-sts="{{ end_sts }}"
+          title="Click to mark up to stitch {{ end_sts }} complete"
+          onclick="setRowStitchProgress(this, event)"
+          style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+      {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+    </span>
+  {% endmacro %}
 
   <div class="card">
     <h1>{{ pattern.title }}</h1>
     {% if pattern.designer %}<p>Designer: <strong>{{ pattern.designer }}</strong></p>{% endif %}
     <span class="badge">{{ pattern.scaling_summary }}</span>
     <div class="project-progress-wrap" id="project-progress-wrap">
-          <div class="project-progress-header">
-            <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
-            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem;">
-              <span class="project-progress-stats">
-                <span id="overall-rows-done">0</span> / <span id="overall-rows-total">0</span> rows
-                &middot;
-                <span id="overall-sts-done">0</span> / <span id="overall-sts-total">0</span> stitches
-              </span>
-              <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
-                      onclick="exportPatternProgress()">
-                Export JSON
-              </button>
-              <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
-                      onclick="document.getElementById('import-progress-file').click()">
-                Import JSON
-              </button>
-              <input type="file" id="import-progress-file" accept=".json,application/json"
-                     style="display: none;" onchange="importPatternProgress(event)" />
-              <button type="button" id="reset-all-progress-btn" class="reset-all-btn"
-                      style="display: none;"
-                      onclick="resetAllProgress()">
-                Reset All Progress
-              </button>
-            </div>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="overall-progress-fill"></div>
-          </div>
+      <div class="project-progress-header">
+        <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
+        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem;">
+          <span class="project-progress-stats">
+            <span id="overall-rows-done">0</span> / <span id="overall-rows-total">0</span> rows
+            &middot;
+            <span id="overall-sts-done">0</span> / <span id="overall-sts-total">0</span> stitches
+          </span>
+          <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                  onclick="exportPatternProgress()">
+            Export JSON
+          </button>
+          <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                  onclick="document.getElementById('import-progress-file').click()">
+            Import JSON
+          </button>
+          <input type="file" id="import-progress-file" accept=".json,application/json"
+                 style="display: none;" onchange="importPatternProgress(event)" />
+          <button type="button" id="reset-all-progress-btn" class="reset-all-btn"
+                  style="display: none;"
+                  onclick="resetAllProgress()">
+            Reset All Progress
+          </button>
         </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="overall-progress-fill"></div>
+      </div>
+    </div>
 
     <form method="get" action="/patterns/{{ pattern_id }}" style="margin-top: 1.25rem;">
       <div class="controls-grid">
@@ -149,125 +164,128 @@
   </div>
 
   <div class="card">
-      <h2>Supplies List</h2>
-      <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
-        {% for s in pattern.supplies %}
-          <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
-            {% if s.item_type == "yarn" %}
-              {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
-              {% if c or s.pill_color %}
-                {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
-                <span class="color-pill"
-                      data-color-key="{{ supply_color_key }}"
-                      style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-                  {{ c.name if c else s.pill_color }}
-                </span>
-              {% endif %}
-              <strong>{{ s.name }}</strong>
-              {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
-              {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
-              {% if s.scaled_quantity is not none %}
-                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
-              {% endif %}
-
-            {% elif s.item_type == "hook" %}
-              <strong>Crochet Hook</strong>
-              {% if s.scaled_quantity is not none %}
-                <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
-              {% endif %}
-
-            {% else %}
-              <strong>{{ s.name }}</strong>
-              {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
-                <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
-              {% endif %}
+    <h2>Supplies List</h2>
+    <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+      {% for s in pattern.supplies %}
+        <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
+          {% if s.item_type == "yarn" %}
+            {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+            {% if c or s.pill_color %}
+              {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
+              <span class="color-pill"
+                    data-color-key="{{ supply_color_key }}"
+                    style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+                {{ c.name if c else s.pill_color }}
+              </span>
             {% endif %}
-          </li>
-        {% endfor %}
-      </ul>
+            <strong>{{ s.name }}</strong>
+            {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
+            {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
+            {% if s.scaled_quantity is not none %}
+              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
+            {% endif %}
 
-      {% if pattern.colors %}
-        <details class="palette-details" id="palette-editor-details">
-          <summary class="gauge-summary">
-            <span class="gauge-arrow">▶</span>
-            Customize Yarn Palette &amp; Pill Colors
-          </summary>
-          <div class="gauge-box">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-              <p class="gauge-hint" style="margin: 0;">
-                Click any swatch to test your own yarn shades—every matching row pill updates live.
-              </p>
-              <button type="button" class="toolbar-btn secondary" onclick="resetCustomPalette()">
-                Reset Palette
-              </button>
-            </div>
+          {% elif s.item_type == "hook" %}
+            <strong>Crochet Hook</strong>
+            {% if s.scaled_quantity is not none %}
+              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
+            {% endif %}
 
-            <div class="palette-grid">
-              {% for c in pattern.colors %}
-                <div class="palette-item">
-                  <div class="palette-item-info">
-                    <span class="color-pill"
-                          data-color-key="{{ c.name.lower() }}"
-                          style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
-                      {{ c.name }}
+          {% else %}
+            <strong>{{ s.name }}</strong>
+            {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
+              <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+            {% endif %}
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+
+    {% if pattern.colors %}
+      <details class="palette-details" id="palette-editor-details">
+        <summary class="gauge-summary">
+          <span class="gauge-arrow">▶</span>
+          Customize Yarn Palette &amp; Pill Colors
+        </summary>
+        <div class="gauge-box">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+            <p class="gauge-hint" style="margin: 0;">
+              Click any swatch to test your own yarn shades—every matching row pill updates live.
+            </p>
+            <button type="button" class="toolbar-btn secondary" onclick="resetCustomPalette()">
+              Reset Palette
+            </button>
+          </div>
+
+          <div class="palette-grid">
+            {% for c in pattern.colors %}
+              <div class="palette-item">
+                <div class="palette-item-info">
+                  <span class="color-pill"
+                        data-color-key="{{ c.name.lower() }}"
+                        style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
+                    {{ c.name }}
+                  </span>
+                  {% if c.display_name and c.display_name.lower() != c.name.lower() %}
+                    <span style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                      {{ c.display_name }}
                     </span>
-                    {% if c.display_name and c.display_name.lower() != c.name.lower() %}
-                      <span style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        {{ c.display_name }}
-                      </span>
-                    {% endif %}
-                  </div>
-                  <input type="color"
-                         class="palette-color-input"
-                         data-color-key="{{ c.name.lower() }}"
-                         data-default-bg="{{ c.bg_hex }}"
-                         data-default-text="{{ c.text_hex }}"
-                         value="{{ c.bg_hex }}"
-                         title="Choose shade for {{ c.name }}"
-                         oninput="updateColorShade(this.dataset.colorKey, this.value)" />
+                  {% endif %}
                 </div>
-              {% endfor %}
+                <input type="color"
+                       class="palette-color-input"
+                       data-color-key="{{ c.name.lower() }}"
+                       data-default-bg="{{ c.bg_hex }}"
+                       data-default-text="{{ c.text_hex }}"
+                       value="{{ c.bg_hex }}"
+                       title="Choose shade for {{ c.name }}"
+                       oninput="updateColorShade(this.dataset.colorKey, this.value)" />
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      </details>
+
+      <details class="chart-details" id="chart-preview-details" ontoggle="if (this.open) renderTapestryChart();">
+        <summary class="gauge-summary">
+          <span class="gauge-arrow">▶</span>
+          Visual Tapestry Color Chart Preview
+        </summary>
+        <div class="gauge-box">
+          <div class="chart-toolbar">
+            <p class="gauge-hint" style="margin: 0;">
+              Rendered from your compiled rows &amp; custom palette. Click any cell to jump to that row.
+            </p>
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <label style="flex-direction: row; align-items: center; gap: 0.35rem; font-size: 0.82rem;">
+                Zoom
+                <select id="chart-zoom-select" onchange="renderTapestryChart()" style="padding: 0.25rem 0.45rem; font-size: 0.82rem;">
+                  <option value="2">2px</option>
+                  <option value="3" selected>3px</option>
+                  <option value="5">5px</option>
+                  <option value="8">8px</option>
+                </select>
+              </label>
+              <label class="toolbar-check" style="font-size: 0.82rem;">
+                <input type="checkbox" id="chart-gridlines" checked onchange="renderTapestryChart()" />
+                Gridlines
+              </label>
             </div>
           </div>
-        </details>
 
-        <details class="chart-details" id="chart-preview-details" ontoggle="if (this.open) renderTapestryChart();">
-                <summary class="gauge-summary">
-                  <span class="gauge-arrow">▶</span>
-                  Visual Tapestry Color Chart Preview
-                </summary>
-                <div class="gauge-box">
-                  <div class="chart-toolbar">
-                    <p class="gauge-hint" style="margin: 0;">
-                      Rendered from your compiled rows &amp; custom palette. Click any cell to jump to that row.
-                    </p>
-                    <div style="display: flex; align-items: center; gap: 0.5rem;">
-                      <label style="flex-direction: row; align-items: center; gap: 0.35rem; font-size: 0.82rem;">
-                        Zoom
-                        <select id="chart-zoom-select" onchange="renderTapestryChart()" style="padding: 0.25rem 0.45rem; font-size: 0.82rem;">
-                          <option value="2">2px</option>
-                          <option value="3" selected>3px</option>
-                          <option value="5">5px</option>
-                          <option value="8">8px</option>
-                        </select>
-                      </label>
-                      <label class="toolbar-check" style="font-size: 0.82rem;">
-                        <input type="checkbox" id="chart-gridlines" checked onchange="renderTapestryChart()" />
-                        Gridlines
-                      </label>
-                    </div>
-                  </div>
+          <div id="chart-legend" style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.65rem 0;"></div>
 
-                  <div class="chart-canvas-wrap">
-                    <canvas id="tapestry-chart-canvas"></canvas>
-                  </div>
-                  <div id="chart-hover-readout" class="chart-hover-readout">
-                    Hover over the chart to inspect row &amp; stitch details.
-                  </div>
-                </div>
-              </details>
-      {% endif %}
-    </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="tapestry-chart-canvas"></canvas>
+          </div>
+
+          <div id="chart-hover-readout" class="chart-hover-readout">
+            Hover over the chart to inspect row &amp; stitch details.
+          </div>
+        </div>
+      </details>
+    {% endif %}
+  </div>
 
   {# Top Global Stitch Callout Box #}
   {% if pattern.pattern_note or pattern.default_stitch %}
@@ -278,94 +296,94 @@
   {% endif %}
 
   {% for sec in pattern.sections %}
-      <div class="card section-card">
-        <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem;">
-          <h2 style="margin: 0;">{{ sec.name }} {% if sec.make_quantity > 1 %}(Make {{ sec.make_quantity }}){% endif %}</h2>
-          <span style="font-size: 0.8rem; color: #6b7280;">Tip: Click any color block inside a row to track stitch progress</span>
-        </div>
-
-        <div class="section-toolbar">
-          <input type="number" min="1" class="jump-row-input" placeholder="Jump to row #"
-                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); jumpToRow(this.closest('.section-card')); }" />
-          <button type="button" class="toolbar-btn" onclick="jumpToRow(this.closest('.section-card'))">Go</button>
-
-          <input type="text" class="filter-text-input" placeholder="Filter by color, stitch, or row..."
-                 oninput="filterSectionRows(this.closest('.section-card'))" />
-
-          <label class="toolbar-check">
-            <input type="checkbox" class="hide-done-input" onchange="filterSectionRows(this.closest('.section-card'))" />
-            Hide completed
-          </label>
-
-          <button type="button" class="toolbar-btn secondary" onclick="clearSectionFilters(this.closest('.section-card'))">Clear</button>
-          <span class="filter-count">Showing {{ sec.rows|length }} of {{ sec.rows|length }} rows</span>
-        </div>
-
-        {% for row in sec.rows %}
-          {% set ns = namespace(cum_sts=0) %}
-          <div class="row-item"
-               data-row-key="{{ pattern_id }}:{{ sec.name }}:{{ row.row_number }}"
-               data-row-num="{{ row.row_number }}"
-               data-total-sts="{{ row.expected_stitch_count or 0 }}">
-            <span class="row-header-toggle" onclick="toggleRow(this.parentElement)">
-              <input type="checkbox" onclick="event.stopPropagation(); toggleRow(this.closest('.row-item'));" />
-              <span class="row-label">{{ row.row_label }}</span>
-            </span>
-
-            <div style="flex: 1;">
-              <div class="token-flow">
-                {% if row.tokens %}
-                  {% for tok in row.tokens %}
-                    {% if tok.kind == "stitch" %}
-                      {% set ns.cum_sts = ns.cum_sts + (0 if tok.is_join else tok.count) %}
-                      {{ render_badge(tok, ns.cum_sts) }}
-                    {% elif tok.kind == "repeat" %}
-                      <span class="repeat-group">
-                        [
-                        {% for inner in tok.sequence %}
-                          {% set ns.cum_sts = ns.cum_sts + (0 if inner.is_join else inner.count) %}
-                          {{ render_badge(inner, ns.cum_sts) }}
-                        {% endfor %}
-                        ] &times; {{ tok.times }}
-                        {% if tok.times > 1 %}
-                          {% set pass_ns = namespace(pass_sts=0) %}
-                          {% for inner in tok.sequence %}
-                            {% set pass_ns.pass_sts = pass_ns.pass_sts + (0 if inner.is_join else inner.count) %}
-                          {% endfor %}
-                          {% set ns.cum_sts = ns.cum_sts + (pass_ns.pass_sts * (tok.times - 1)) %}
-                        {% endif %}
-                      </span>
-                    {% endif %}
-                  {% endfor %}
-                {% else %}
-                  {{ row.instruction_text }}
-                {% endif %}
-
-                {% set total_sts = row.expected_stitch_count if row.expected_stitch_count is not none else ns.cum_sts %}
-                {% if total_sts > 0 %}
-                  <span class="sts-progress" data-total="{{ total_sts }}">
-                    <span class="sts-count">0</span> / {{ total_sts }} sts
-                    <button type="button" class="sts-reset-btn" title="Reset row stitch progress"
-                            style="display: none;"
-                            onclick="resetRowStitchProgress(this.closest('.row-item'), event)">↺</button>
-                  </span>
-                {% endif %}
-
-                {% if row.directional_side %}<span class="direction-tag">{{ row.directional_side }}</span>{% endif %}
-              </div>
-              {% if row.notes %}<div style="font-size: 0.85rem; color: #4b5563; margin-top: 0.25rem;"><em>Note: {{ row.notes }}</em></div>{% endif %}
-              {% if row.parse_warning %}<div class="warning">⚠ {{ row.parse_warning }}</div>{% endif %}
-            </div>
-          </div>
-        {% endfor %}
-
-        <div class="empty-filter-msg">No rows match the current filter in this section.</div>
+    <div class="card section-card">
+      <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem;">
+        <h2 style="margin: 0;">{{ sec.name }} {% if sec.make_quantity > 1 %}(Make {{ sec.make_quantity }}){% endif %}</h2>
+        <span style="font-size: 0.8rem; color: #6b7280;">Tip: Click any color block inside a row to track stitch progress</span>
       </div>
-    {% endfor %}
 
-    <script src="{{ url_for('static', path='js/pattern_progress.js') }}" defer></script>
-    <script src="{{ url_for('static', path='js/pattern_palette.js') }}" defer></script>
-    <script src="{{ url_for('static', path='js/pattern_filters.js') }}" defer></script>
-    <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
+      <div class="section-toolbar">
+        <input type="number" min="1" class="jump-row-input" placeholder="Jump to row #"
+               onkeydown="if (event.key === 'Enter') { event.preventDefault(); jumpToRow(this.closest('.section-card')); }" />
+        <button type="button" class="toolbar-btn" onclick="jumpToRow(this.closest('.section-card'))">Go</button>
+
+        <input type="text" class="filter-text-input" placeholder="Filter by color, stitch, or row..."
+               oninput="filterSectionRows(this.closest('.section-card'))" />
+
+        <label class="toolbar-check">
+          <input type="checkbox" class="hide-done-input" onchange="filterSectionRows(this.closest('.section-card'))" />
+          Hide completed
+        </label>
+
+        <button type="button" class="toolbar-btn secondary" onclick="clearSectionFilters(this.closest('.section-card'))">Clear</button>
+        <span class="filter-count">Showing {{ sec.rows|length }} of {{ sec.rows|length }} rows</span>
+      </div>
+
+      {% for row in sec.rows %}
+        {% set ns = namespace(cum_sts=0) %}
+        <div class="row-item"
+             data-row-key="{{ pattern_id }}:{{ sec.name }}:{{ row.row_number }}"
+             data-row-num="{{ row.row_number }}"
+             data-total-sts="{{ row.expected_stitch_count or 0 }}">
+          <span class="row-header-toggle" onclick="toggleRow(this.parentElement)">
+            <input type="checkbox" onclick="event.stopPropagation(); toggleRow(this.closest('.row-item'));" />
+            <span class="row-label">{{ row.row_label }}</span>
+          </span>
+
+          <div style="flex: 1;">
+            <div class="token-flow">
+              {% if row.tokens %}
+                {% for tok in row.tokens %}
+                  {% if tok.kind == "stitch" %}
+                    {% set ns.cum_sts = ns.cum_sts + (0 if tok.is_join else tok.count) %}
+                    {{ render_badge(tok, ns.cum_sts) }}
+                  {% elif tok.kind == "repeat" %}
+                    <span class="repeat-group">
+                      [
+                      {% for inner in tok.sequence %}
+                        {% set ns.cum_sts = ns.cum_sts + (0 if inner.is_join else inner.count) %}
+                        {{ render_badge(inner, ns.cum_sts) }}
+                      {% endfor %}
+                      ] &times; {{ tok.times }}
+                      {% if tok.times > 1 %}
+                        {% set pass_ns = namespace(pass_sts=0) %}
+                        {% for inner in tok.sequence %}
+                          {% set pass_ns.pass_sts = pass_ns.pass_sts + (0 if inner.is_join else inner.count) %}
+                        {% endfor %}
+                        {% set ns.cum_sts = ns.cum_sts + (pass_ns.pass_sts * (tok.times - 1)) %}
+                      {% endif %}
+                    </span>
+                  {% endif %}
+                {% endfor %}
+              {% else %}
+                {{ row.instruction_text }}
+              {% endif %}
+
+              {% set total_sts = row.expected_stitch_count if row.expected_stitch_count is not none else ns.cum_sts %}
+              {% if total_sts > 0 %}
+                <span class="sts-progress" data-total="{{ total_sts }}">
+                  <span class="sts-count">0</span> / {{ total_sts }} sts
+                  <button type="button" class="sts-reset-btn" title="Reset row stitch progress"
+                          style="display: none;"
+                          onclick="resetRowStitchProgress(this.closest('.row-item'), event)">↺</button>
+                </span>
+              {% endif %}
+
+              {% if row.directional_side %}<span class="direction-tag">{{ row.directional_side }}</span>{% endif %}
+            </div>
+            {% if row.notes %}<div style="font-size: 0.85rem; color: #4b5563; margin-top: 0.25rem;"><em>Note: {{ row.notes }}</em></div>{% endif %}
+            {% if row.parse_warning %}<div class="warning">⚠ {{ row.parse_warning }}</div>{% endif %}
+          </div>
+        </div>
+      {% endfor %}
+
+      <div class="empty-filter-msg">No rows match the current filter in this section.</div>
+    </div>
+  {% endfor %}
+
+  <script src="{{ url_for('static', path='js/pattern_progress.js') }}" defer></script>
+  <script src="{{ url_for('static', path='js/pattern_palette.js') }}" defer></script>
+  <script src="{{ url_for('static', path='js/pattern_filters.js') }}" defer></script>
+  <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
 </body>
 </html>

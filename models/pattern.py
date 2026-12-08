@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum as SAEnum,
     Float,
@@ -16,6 +17,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from schemas.pattern_ast import ConstructionType, ParsedPatternDocument, Terminology
 
+if TYPE_CHECKING:
+    from models.customer import PatternProgress
+
 
 class Base(DeclarativeBase):
     pass
@@ -27,6 +31,11 @@ class Pattern(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     designer: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Catalog visibility & optional Appstle tier gating (None = any active Appstle member)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    required_tier: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
     source_terminology: Mapped[Terminology] = mapped_column(
         SAEnum(Terminology, name="terminology_enum"),
         default=Terminology.US,
@@ -43,6 +52,10 @@ class Pattern(Base):
         nullable=False,
     )
 
+    progress_records: Mapped[list["PatternProgress"]] = relationship(
+        back_populates="pattern",
+        cascade="all, delete-orphan",
+    )
     supplies: Mapped[list["PatternSupply"]] = relationship(
         back_populates="pattern", cascade="all, delete-orphan"
     )
@@ -117,6 +130,7 @@ class PatternRow(Base):
     instructions_ast: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
 
     section: Mapped["PatternSection"] = relationship(back_populates="rows")
+
 
 def build_pattern_orm(
     parsed: ParsedPatternDocument,

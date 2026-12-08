@@ -33,7 +33,10 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 ## Project Structure
 
 Pattern_Generator/
-├── alembic/                  # Database migration environment and versions
+├── alembic/
+│   ├── env.py
+│   ├── README
+│   └── script.py.mako
 ├── models/
 │   └── pattern.py            # SQLAlchemy ORM models (Pattern, Supply, Section, Row)
 ├── schemas/

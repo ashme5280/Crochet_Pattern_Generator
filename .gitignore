@@ -1,28 +1,46 @@
 # Secrets & local environment
 .env
 .env.*
+!.env.example
 
-# Local PDF parse cache & uploads
-.cache/
-uploads/
-fixtures/
-*.pdf
+# Python virtual environments & uv
+.venv/
+venv/
+env/
+.uv/
 
-# IDE & OS files
-.zed/
-.idea/
-.vscode/
-.DS_Store
-
-# Python-generated files
+# Python bytecode, caches & packaging
 __pycache__/
 *.py[oc]
 *.py[cod]
 *$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 build/
 dist/
 wheels/
 *.egg-info
 
-# Virtual environments
-.venv/
+# Local PDF parse cache, uploads & temporary exports
+.cache/
+uploads/
+fixtures/
+media/
+tmp/
+*.pdf
+
+# Local SQLite / database dumps / Redis dumps
+*.db
+*.sqlite3
+*.sql
+dump.rdb
+
+# OS & Editor files (Windows + WSL + Zed + PyCharm)
+.zed/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~

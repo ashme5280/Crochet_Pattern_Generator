@@ -1,6 +1,94 @@
 (function () {
-  const patternId = document.getElementById('pattern-app')?.dataset.patternId || '';
-  const paletteStorageKey = `pattern_palette:${patternId}`;
+  const appEl = document.getElementById('pattern-app') || document.body;
+  const patternId = appEl.dataset.patternId || '';
+  const customerId = appEl.dataset.customerId || '';
+  const progressUrl = appEl.dataset.progressUrl || (patternId ? `/api/patterns/${patternId}/progress` : '');
+
+  // Customer-scoped localStorage keys (matches index.html progress badge reader)
+  const scopedPrefix = customerId ? `${customerId}:${patternId}:` : `${patternId}:`;
+  const legacyPrefix = `${patternId}:`;
+  const paletteStorageKey = customerId
+    ? `pattern_palette:${customerId}:${patternId}`
+    : `pattern_palette:${patternId}`;
+
+  let syncTimer = null;
+  let isHydrating = false;
+
+  function setSyncStatus(text, isError = false) {
+    const el = document.getElementById('progress-sync-status');
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = isError ? '#dc2626' : '#6b7280';
+  }
+
+  // Normalize row keys so both `${patternId}:${sec}:${row}` and `${sec}:${row}` map cleanly
+  function normalizeSubKey(rawKey) {
+    if (!rawKey) return '';
+    if (customerId && rawKey.startsWith(scopedPrefix)) {
+      return rawKey.slice(scopedPrefix.length);
+    }
+    if (rawKey.startsWith(legacyPrefix)) {
+      return rawKey.slice(legacyPrefix.length);
+    }
+    return rawKey;
+  }
+
+  function storageKeyForRow(rawKey) {
+    return `${scopedPrefix}${normalizeSubKey(rawKey)}`;
+  }
+
+  function buildServerPayload() {
+    const completed_rows = {};
+    const row_stitches_done = {};
+
+    document.querySelectorAll('.row-item').forEach(rowEl => {
+      const subKey = normalizeSubKey(rowEl.dataset.rowKey);
+      if (!subKey) return;
+      const storeKey = `${scopedPrefix}${subKey}`;
+      if (localStorage.getItem(storeKey) === '1') {
+        completed_rows[subKey] = true;
+      }
+      const sts = parseInt(localStorage.getItem(`${storeKey}:sts`) || '0', 10);
+      if (sts > 0) {
+        row_stitches_done[subKey] = sts;
+      }
+    });
+
+    let custom_palette = {};
+    try {
+      custom_palette = JSON.parse(localStorage.getItem(paletteStorageKey) || '{}') || {};
+    } catch (_) {
+      custom_palette = {};
+    }
+
+    return {
+      completed_rows,
+      row_stitches_done,
+      custom_palette,
+      ui_state: {},
+    };
+  }
+
+  function scheduleServerSave() {
+    if (isHydrating || !progressUrl || !customerId) return;
+    setSyncStatus('Saving...');
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(async () => {
+      try {
+        const resp = await fetch(progressUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify(buildServerPayload()),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        setSyncStatus('Saved to account');
+      } catch (err) {
+        console.error('Progress sync failed:', err);
+        setSyncStatus('Offline (saved locally)', true);
+      }
+    }, 600);
+  }
 
   function applyRowVisualState(rowEl, completedSts, isDone) {
     const cb = rowEl.querySelector('input[type="checkbox"]');
@@ -81,14 +169,120 @@
     }
   }
 
+  function restoreAllRowsFromLocalStorage() {
+    document.querySelectorAll('.row-item').forEach(rowEl => {
+      const storeKey = storageKeyForRow(rowEl.dataset.rowKey);
+      const isDone = localStorage.getItem(storeKey) === '1';
+      const savedSts = parseInt(localStorage.getItem(`${storeKey}:sts`) || '0', 10);
+      applyRowVisualState(rowEl, savedSts, isDone);
+    });
+
+    document.querySelectorAll('.section-card').forEach(sectionEl => {
+      if (window.filterSectionRows) window.filterSectionRows(sectionEl);
+    });
+
+    updateOverallProgress();
+  }
+
+  function applyPaletteMapToDOM(paletteMap) {
+    if (!paletteMap || typeof paletteMap !== 'object') return;
+    if (window.resetCustomPalette) {
+      isHydrating = true;
+      try {
+        window.resetCustomPalette();
+      } finally {
+        isHydrating = false;
+      }
+    }
+    Object.entries(paletteMap).forEach(([colorKey, shades]) => {
+      if (!shades) return;
+      const bg = typeof shades === 'string' ? shades : shades.bg;
+      const text = typeof shades === 'object' ? shades.text : undefined;
+      if (bg && window.applyColorToPills) {
+        window.applyColorToPills(colorKey, bg, text);
+      }
+      const input = document.querySelector(`.palette-color-input[data-color-key="${CSS.escape(colorKey)}"]`);
+      if (input && bg) input.value = bg;
+    });
+    if (typeof window.renderTapestryChart === 'function') {
+      const chartDetails = document.getElementById('chart-preview-details');
+      if (chartDetails && chartDetails.open) window.renderTapestryChart();
+    }
+  }
+
+  async function hydrateFromServer() {
+    if (!progressUrl || !customerId) return;
+    setSyncStatus('Syncing...');
+    try {
+      const resp = await fetch(progressUrl, { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const serverData = await resp.json();
+
+      const completed = serverData.completed_rows || {};
+      const stitches = serverData.row_stitches_done || {};
+      const palette = serverData.custom_palette || {};
+
+      const hasServerData =
+        Object.keys(completed).length > 0 ||
+        Object.keys(stitches).length > 0 ||
+        Object.keys(palette).length > 0;
+
+      if (hasServerData) {
+        isHydrating = true;
+        try {
+          // Clear stale customer-scoped keys for this pattern before applying authoritative DB state
+          const keysToRemove = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(scopedPrefix)) keysToRemove.push(k);
+          }
+          keysToRemove.forEach(k => localStorage.removeItem(k));
+
+          Object.entries(completed).forEach(([rawSubKey, done]) => {
+            if (done) {
+              localStorage.setItem(`${scopedPrefix}${normalizeSubKey(rawSubKey)}`, '1');
+            }
+          });
+          Object.entries(stitches).forEach(([rawSubKey, sts]) => {
+            if (Number(sts) > 0) {
+              localStorage.setItem(`${scopedPrefix}${normalizeSubKey(rawSubKey)}:sts`, String(sts));
+            }
+          });
+          localStorage.setItem(paletteStorageKey, JSON.stringify(palette));
+
+          restoreAllRowsFromLocalStorage();
+          applyPaletteMapToDOM(palette);
+          window.dispatchEvent(new CustomEvent('pattern:hydrated', { detail: serverData }));
+        } finally {
+          isHydrating = false;
+        }
+      } else {
+        // First visit on this account: if localStorage already has progress, upload it once
+        const localPayload = buildServerPayload();
+        const hasLocalData =
+          Object.keys(localPayload.completed_rows).length > 0 ||
+          Object.keys(localPayload.row_stitches_done).length > 0 ||
+          Object.keys(localPayload.custom_palette).length > 0;
+        if (hasLocalData) {
+          scheduleServerSave();
+        }
+      }
+
+      setSyncStatus('Synced');
+    } catch (err) {
+      console.warn('Server sync unavailable, using local storage:', err);
+      setSyncStatus('Offline (local cache)', true);
+    }
+  }
+
   window.setRowStitchProgress = function (pillEl, event) {
     event.stopPropagation();
     const rowEl = pillEl.closest('.row-item');
-    const key = rowEl.dataset.rowKey;
+    const storeKey = storageKeyForRow(rowEl.dataset.rowKey);
     const pills = Array.from(rowEl.querySelectorAll('.token-flow .color-pill'));
     const clickedIdx = pills.indexOf(pillEl);
     const clickedEndSts = parseInt(pillEl.dataset.endSts || '0', 10);
-    const currentSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
+    const currentSts = parseInt(localStorage.getItem(`${storeKey}:sts`) || '0', 10);
 
     let nextSts = clickedEndSts;
     if (clickedEndSts === currentSts) {
@@ -99,44 +293,47 @@
     const totalSts = badge ? parseInt(badge.dataset.total, 10) : 0;
     const isDone = totalSts > 0 && nextSts >= totalSts;
 
-    localStorage.setItem(key + ':sts', String(nextSts));
-    localStorage.setItem(key, isDone ? '1' : '0');
+    localStorage.setItem(`${storeKey}:sts`, String(nextSts));
+    localStorage.setItem(storeKey, isDone ? '1' : '0');
     applyRowVisualState(rowEl, nextSts, isDone);
     if (window.filterSectionRows) window.filterSectionRows(rowEl.closest('.section-card'));
     updateOverallProgress();
+    scheduleServerSave();
   };
 
   window.resetRowStitchProgress = function (rowEl, event) {
     if (event) event.stopPropagation();
-    const key = rowEl.dataset.rowKey;
-    localStorage.setItem(key + ':sts', '0');
-    localStorage.setItem(key, '0');
+    const storeKey = storageKeyForRow(rowEl.dataset.rowKey);
+    localStorage.setItem(`${storeKey}:sts`, '0');
+    localStorage.setItem(storeKey, '0');
     applyRowVisualState(rowEl, 0, false);
     if (window.filterSectionRows) window.filterSectionRows(rowEl.closest('.section-card'));
     updateOverallProgress();
+    scheduleServerSave();
   };
 
   window.toggleRow = function (rowEl) {
-    const key = rowEl.dataset.rowKey;
+    const storeKey = storageKeyForRow(rowEl.dataset.rowKey);
     const isDone = !rowEl.classList.contains('done');
     const badge = rowEl.querySelector('.sts-progress');
     const totalSts = badge ? parseInt(badge.dataset.total, 10) : 0;
     const nextSts = isDone ? totalSts : 0;
 
-    localStorage.setItem(key, isDone ? '1' : '0');
-    localStorage.setItem(key + ':sts', String(nextSts));
+    localStorage.setItem(storeKey, isDone ? '1' : '0');
+    localStorage.setItem(`${storeKey}:sts`, String(nextSts));
     applyRowVisualState(rowEl, nextSts, isDone);
     if (window.filterSectionRows) window.filterSectionRows(rowEl.closest('.section-card'));
     updateOverallProgress();
+    scheduleServerSave();
   };
 
   window.resetAllProgress = function () {
     if (!confirm('Reset all row and stitch progress for this pattern?')) return;
 
     document.querySelectorAll('.row-item').forEach(rowEl => {
-      const key = rowEl.dataset.rowKey;
-      localStorage.removeItem(key);
-      localStorage.removeItem(key + ':sts');
+      const storeKey = storageKeyForRow(rowEl.dataset.rowKey);
+      localStorage.removeItem(storeKey);
+      localStorage.removeItem(`${storeKey}:sts`);
       applyRowVisualState(rowEl, 0, false);
     });
 
@@ -145,16 +342,16 @@
     });
 
     updateOverallProgress();
+    scheduleServerSave();
   };
 
   window.exportPatternProgress = function () {
-    const prefix = patternId + ':';
     const rows = {};
 
     for (let i = 0; i < localStorage.length; i++) {
       const fullKey = localStorage.key(i);
-      if (fullKey && fullKey.startsWith(prefix)) {
-        rows[fullKey.slice(prefix.length)] = localStorage.getItem(fullKey);
+      if (fullKey && fullKey.startsWith(scopedPrefix)) {
+        rows[fullKey.slice(scopedPrefix.length)] = localStorage.getItem(fullKey);
       }
     }
 
@@ -200,42 +397,26 @@
           if (!proceed) return;
         }
 
-        const prefix = patternId + ':';
         const keysToRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
-          if (k && k.startsWith(prefix)) keysToRemove.push(k);
+          if (k && k.startsWith(scopedPrefix)) keysToRemove.push(k);
         }
         keysToRemove.forEach(k => localStorage.removeItem(k));
 
         Object.entries(data.rows).forEach(([subKey, val]) => {
           if (typeof val === 'string') {
-            localStorage.setItem(prefix + subKey, val);
+            localStorage.setItem(`${scopedPrefix}${normalizeSubKey(subKey)}`, val);
           }
         });
 
         if (data.palette && typeof data.palette === 'object') {
           localStorage.setItem(paletteStorageKey, JSON.stringify(data.palette));
-          if (window.resetCustomPalette) window.resetCustomPalette();
-          Object.entries(data.palette).forEach(([colorKey, shades]) => {
-            if (shades && shades.bg && window.applyColorToPills) {
-              window.applyColorToPills(colorKey, shades.bg, shades.text);
-            }
-          });
+          applyPaletteMapToDOM(data.palette);
         }
 
-        document.querySelectorAll('.row-item').forEach(rowEl => {
-          const key = rowEl.dataset.rowKey;
-          const isDone = localStorage.getItem(key) === '1';
-          const savedSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
-          applyRowVisualState(rowEl, savedSts, isDone);
-        });
-
-        document.querySelectorAll('.section-card').forEach(sectionEl => {
-          if (window.filterSectionRows) window.filterSectionRows(sectionEl);
-        });
-
-        updateOverallProgress();
+        restoreAllRowsFromLocalStorage();
+        scheduleServerSave();
         alert('Progress imported successfully.');
       } catch (err) {
         alert('Could not read JSON file: ' + (err && err.message ? err.message : 'invalid format'));
@@ -246,11 +427,30 @@
     reader.readAsText(file);
   };
 
-  document.querySelectorAll('.row-item').forEach(rowEl => {
-    const key = rowEl.dataset.rowKey;
-    const isDone = localStorage.getItem(key) === '1';
-    const savedSts = parseInt(localStorage.getItem(key + ':sts') || '0', 10);
-    applyRowVisualState(rowEl, savedSts, isDone);
+  window.addEventListener('beforeunload', () => {
+    if (syncTimer && progressUrl && customerId) {
+      clearTimeout(syncTimer);
+      fetch(progressUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        keepalive: true,
+        body: JSON.stringify(buildServerPayload()),
+      });
+    }
   });
-  updateOverallProgress();
+
+  // Expose shared sync helper for pattern_palette.js
+  window.PatternSync = {
+    patternId,
+    customerId,
+    scopedPrefix,
+    paletteStorageKey,
+    scheduleSave: scheduleServerSave,
+    hydrateFromServer,
+  };
+
+  // Initial local render + server hydration
+  restoreAllRowsFromLocalStorage();
+  hydrateFromServer();
 })();

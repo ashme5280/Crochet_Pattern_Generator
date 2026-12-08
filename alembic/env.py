@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 # Import Base AND your models so Base.metadata registers every table
 from models.pattern import Base, Pattern, PatternRow, PatternSection, PatternSupply  # noqa: F401
+from models.customer import PatternProgress, ShopifyCustomer  # noqa: F401
 
 load_dotenv()
 

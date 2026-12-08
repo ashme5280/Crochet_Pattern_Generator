@@ -1,5 +1,90 @@
 (function () {
+  const CANONICAL_ROW_COLORS = [
+    'Black',
+    'Maroon',
+    'Red',
+    'Terra Cotta',
+    'Orange',
+    'Yellow',
+    'Cream',
+  ];
+
   let chartRowMatrix = [];
+
+  function normalizeColorKey(rawKey) {
+    if (!rawKey) return '';
+    if (window.PatternPalette && typeof window.PatternPalette.normalizeKey === 'function') {
+      const normalized = window.PatternPalette.normalizeKey(rawKey);
+      if (normalized) return normalized;
+    }
+    const trimmed = String(rawKey).trim().replace(/\s+/g, ' ');
+    if (/^black\b/i.test(trimmed)) return 'Black';
+    const match = CANONICAL_ROW_COLORS.find(c => c.toLowerCase() === trimmed.toLowerCase());
+    return match || trimmed;
+  }
+
+  function extractColorNameFromPill(pill) {
+    if (pill.dataset.colorKey) {
+      return normalizeColorKey(pill.dataset.colorKey);
+    }
+    const text = pill.textContent.trim().replace(/^\d+\s+/, '');
+    return normalizeColorKey(text);
+  }
+
+  function resolveCellStyle(pill) {
+    const colorKey = extractColorNameFromPill(pill);
+    const computedBg = getComputedStyle(pill).backgroundColor || '#e5e7eb';
+
+    if (window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function') {
+      const resolved = window.PatternPalette.getResolvedColor(colorKey, computedBg);
+      return {
+        colorKey: resolved.key || colorKey,
+        bg: resolved.bg || computedBg,
+        text: resolved.text || '#111827',
+      };
+    }
+
+    return {
+      colorKey,
+      bg: computedBg,
+      text: '#111827',
+    };
+  }
+
+  function getLegendBorder(hexOrRgb) {
+    if (!hexOrRgb) return '1px solid rgba(17, 24, 39, 0.2)';
+    const hexMatch = hexOrRgb.trim().match(/^#?([0-9a-fA-F]{6})$/);
+    if (hexMatch) {
+      const clean = hexMatch[1];
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+      return yiq < 55
+        ? '1px solid rgba(255, 255, 255, 0.35)'
+        : '1px solid rgba(17, 24, 39, 0.2)';
+    }
+    const rgbMatch = hexOrRgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+    if (rgbMatch) {
+      const r = parseInt(rgbMatch[1], 10);
+      const g = parseInt(rgbMatch[2], 10);
+      const b = parseInt(rgbMatch[3], 10);
+      const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+      return yiq < 55
+        ? '1px solid rgba(255, 255, 255, 0.35)'
+        : '1px solid rgba(17, 24, 39, 0.2)';
+    }
+    return '1px solid rgba(17, 24, 39, 0.2)';
+  }
+
+  function expandPillIntoCells(pill, targetCells) {
+    const count = parseInt(pill.textContent.trim(), 10) || 1;
+    const { colorKey, bg } = resolveCellStyle(pill);
+    const label = colorKey ? `${count} ${colorKey}` : pill.textContent.trim();
+    for (let i = 0; i < count; i++) {
+      targetCells.push({ bg, label, colorKey });
+    }
+  }
 
   function parseRowsForChart() {
     const matrix = [];
@@ -16,21 +101,13 @@
 
         Array.from(tokenFlow.children).forEach(node => {
           if (node.classList.contains('color-pill')) {
-            const count = parseInt(node.textContent.trim(), 10) || 1;
-            const bg = getComputedStyle(node).backgroundColor || '#e5e7eb';
-            const label = node.textContent.trim();
-            for (let i = 0; i < count; i++) cells.push({ bg, label });
+            expandPillIntoCells(node, cells);
           } else if (node.classList.contains('repeat-group')) {
             const match = node.textContent.match(/×\s*(\d+)/);
             const times = match ? parseInt(match[1], 10) : 1;
             const innerPills = Array.from(node.querySelectorAll('.color-pill'));
             for (let t = 0; t < times; t++) {
-              innerPills.forEach(pill => {
-                const count = parseInt(pill.textContent.trim(), 10) || 1;
-                const bg = getComputedStyle(pill).backgroundColor || '#e5e7eb';
-                const label = pill.textContent.trim();
-                for (let i = 0; i < count; i++) cells.push({ bg, label });
-              });
+              innerPills.forEach(pill => expandPillIntoCells(pill, cells));
             }
           }
         });
@@ -43,12 +120,140 @@
     return matrix;
   }
 
+  function getActiveFilterQuery() {
+    const activeInput =
+      document.querySelector(
+        '.section-card .filter-text-input, #graphgan-panel .filter-text-input, .graphgan-panel .filter-text-input'
+      ) || document.querySelector('.filter-text-input');
+    return (activeInput?.value || '').trim();
+  }
+
+  function syncLegendHighlight(rawQuery) {
+    const legendEl = document.getElementById('chart-legend');
+    if (!legendEl) return;
+
+    const normalizedQuery = normalizeColorKey(rawQuery).toLowerCase();
+    const badges = legendEl.querySelectorAll('.chart-legend-badge, .color-pill');
+
+    badges.forEach(badge => {
+      const rawBadgeKey = badge.dataset.colorKey || badge.textContent || '';
+      const normalizedBadgeKey = normalizeColorKey(rawBadgeKey).toLowerCase();
+      const isActive = Boolean(normalizedQuery) && normalizedBadgeKey === normalizedQuery;
+
+      badge.classList.toggle('is-active-filter', isActive);
+      badge.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      badge.style.outline = isActive ? '2px solid #2563eb' : 'none';
+      badge.style.outlineOffset = isActive ? '2px' : '0px';
+    });
+  }
+
+  function renderChartLegend(matrix) {
+    const legendEl = document.getElementById('chart-legend');
+    if (!legendEl) return;
+
+    const presentLower = new Set();
+    const fallbackBgByKey = new Map();
+
+    matrix.forEach(rowData => {
+      rowData.cells.forEach(cell => {
+        if (!cell.colorKey) return;
+        const lower = cell.colorKey.toLowerCase();
+        presentLower.add(lower);
+        if (!fallbackBgByKey.has(lower)) {
+          fallbackBgByKey.set(lower, cell.bg);
+        }
+      });
+    });
+
+    const orderedKeys = CANONICAL_ROW_COLORS.filter(k => presentLower.has(k.toLowerCase()));
+    presentLower.forEach(lower => {
+      if (!orderedKeys.some(k => k.toLowerCase() === lower)) {
+        const match = matrix
+          .flatMap(r => r.cells)
+          .find(c => c.colorKey.toLowerCase() === lower);
+        if (match?.colorKey) orderedKeys.push(match.colorKey);
+      }
+    });
+
+    legendEl.innerHTML = '';
+    orderedKeys.forEach(key => {
+      const fallbackBg = fallbackBgByKey.get(key.toLowerCase()) || '#e5e7eb';
+      const resolved =
+        window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function'
+          ? window.PatternPalette.getResolvedColor(key, fallbackBg)
+          : { key, bg: fallbackBg, text: '#111827' };
+
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'color-pill chart-legend-badge';
+      badge.dataset.colorKey = resolved.key;
+      badge.textContent = resolved.key;
+      badge.style.backgroundColor = resolved.bg;
+      badge.style.color = resolved.text;
+      badge.style.border = getLegendBorder(resolved.bg);
+      legendEl.appendChild(badge);
+    });
+
+    syncLegendHighlight(getActiveFilterQuery());
+  }
+
+  function bindChartLegendEvents() {
+    const legendEl = document.getElementById('chart-legend');
+    if (legendEl && legendEl.dataset.legendEventsBound !== 'true') {
+      legendEl.dataset.legendEventsBound = 'true';
+
+      legendEl.addEventListener('click', (event) => {
+        const badge = event.target.closest('.chart-legend-badge, .color-pill');
+        if (!badge || !legendEl.contains(badge)) return;
+
+        const rawKey = badge.dataset.colorKey || badge.textContent.trim();
+        const normalizedKey = normalizeColorKey(rawKey);
+        if (!normalizedKey) return;
+
+        if (typeof window.filterRowsByColorKey === 'function') {
+          window.filterRowsByColorKey(normalizedKey, {
+            toggle: true,
+            scrollToFirst: true,
+          });
+        } else if (typeof window.filterSectionRows === 'function') {
+          const sectionEl =
+            document.querySelector('.section-card, #graphgan-panel, .graphgan-panel') ||
+            document.querySelector('.filter-text-input')?.closest('section, article, div');
+          const textInput = sectionEl?.querySelector('.filter-text-input');
+          if (textInput && sectionEl) {
+            const currentNorm = normalizeColorKey(textInput.value).toLowerCase();
+            textInput.value = currentNorm === normalizedKey.toLowerCase() ? '' : normalizedKey;
+            window.filterSectionRows(sectionEl);
+          }
+        }
+      });
+    }
+
+    if (!document.body.dataset.chartFilterSyncBound) {
+      document.body.dataset.chartFilterSyncBound = 'true';
+
+      document.addEventListener('pattern:filter-changed', (event) => {
+        const query = event.detail?.query ?? getActiveFilterQuery();
+        syncLegendHighlight(query);
+      });
+
+      document.addEventListener('pattern:chart-rendered', () => {
+        syncLegendHighlight(getActiveFilterQuery());
+      });
+    }
+
+    syncLegendHighlight(getActiveFilterQuery());
+  }
+
   window.renderTapestryChart = function () {
     const canvas = document.getElementById('tapestry-chart-canvas');
     if (!canvas) return;
 
     chartRowMatrix = parseRowsForChart();
     if (chartRowMatrix.length === 0) return;
+
+    renderChartLegend(chartRowMatrix);
+    bindChartLegendEvents();
 
     const cellSize = parseInt(document.getElementById('chart-zoom-select')?.value || '3', 10);
     const showGrid = document.getElementById('chart-gridlines')?.checked ?? true;
@@ -84,6 +289,12 @@
       }
       ctx.stroke();
     }
+
+    document.dispatchEvent(
+      new CustomEvent('pattern:chart-rendered', {
+        detail: { query: getActiveFilterQuery() },
+      })
+    );
   };
 
   const chartCanvasEl = document.getElementById('tapestry-chart-canvas');
@@ -119,5 +330,11 @@
         window.jumpToRow(rowData.sectionEl);
       }
     });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindChartLegendEvents, { once: true });
+  } else {
+    bindChartLegendEvents();
   }
 })();

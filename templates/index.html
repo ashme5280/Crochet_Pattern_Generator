@@ -3,14 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Crochet Pattern Customizer</title>
+  <title>Crochet Pattern Customizer — ashme5280</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
     h1, h2 { margin-top: 0; }
+    .account-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; font-size: 0.9rem; }
+    .account-controls { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; }
+    .badge { display: inline-flex; align-items: center; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .badge-member { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .badge-admin { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .badge-free { background: #f3f4f6; color: #4b5563; border: 1px solid #d1d5db; }
     .upload-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
-    button { background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; }
-    button:hover { background: #1d4ed8; }
+    .btn-primary, button { display: inline-block; background: #2563eb; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 0.92rem; }
+    .btn-primary:hover, button:hover { background: #1d4ed8; }
     .toolbar-btn { padding: 0.45rem 0.8rem; font-size: 0.88rem; }
     .toolbar-btn.secondary { background: #fff; color: #374151; border: 1px solid #cbd5e1; }
     .toolbar-btn.secondary:hover { background: #f1f5f9; }
@@ -20,6 +26,7 @@
     a.pattern-link { font-weight: 600; color: #2563eb; text-decoration: none; }
     a.pattern-link:hover { text-decoration: underline; }
     .meta { font-size: 0.85rem; color: #6b7280; }
+    .input-text { padding: 0.45rem 0.7rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; background: #fff; }
 
     .library-toolbar {
       display: flex;
@@ -62,149 +69,222 @@
     }
 
     .progress-pill {
-          display: inline-flex;
-          align-items: center;
-          padding: 0.16rem 0.55rem;
-          border-radius: 999px;
-          font-size: 0.78rem;
-          font-weight: 600;
-          margin-left: 0.45rem;
-          vertical-align: middle;
-        }
-        .progress-pill.started {
-          background: #eff6ff;
-          color: #1d4ed8;
-          border: 1px solid #bfdbfe;
-        }
-        .progress-pill.finished {
-          background: #ecfdf5;
-          color: #047857;
-          border: 1px solid #a7f3d0;
-        }
+      display: inline-flex;
+      align-items: center;
+      padding: 0.16rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      margin-left: 0.45rem;
+      vertical-align: middle;
+    }
+    .progress-pill.started {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .progress-pill.finished {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+    }
   </style>
 </head>
-<body>
-  <div class="card">
-    <h1>Crochet Pattern Customizer</h1>
-    <p class="meta">Upload a PDF crochet pattern to convert terminology (US/UK), flip handedness, or rescale for your yarn and swatch gauge.</p>
-    <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
-      <input type="file" name="file" accept=".pdf" required />
-      <button type="submit">Upload &amp; Parse PDF</button>
-    </form>
-  </div>
+<body data-customer-id="{{ customer.id if customer else '' }}">
 
-  <div class="card">
-    <h2>Saved Patterns</h2>
-    {% if patterns %}
-      <div class="library-toolbar">
-        <input type="text"
-               id="library-search"
-               class="library-search-input"
-               placeholder="Search patterns by title, designer, or yarn..."
-               oninput="filterAndSortLibrary()" />
+  <header class="account-bar">
+    <div>
+      <strong>ashme5280 Pattern Customizer</strong>
+    </div>
+    <div class="account-controls">
+      {% if customer %}
+        <span class="meta">{{ customer.display_name or customer.email }}</span>
+        {% if is_admin %}
+          <span class="badge badge-admin">Admin</span>
+        {% elif customer.is_active_member %}
+          <span class="badge badge-member">{{ customer.membership_tier or "Active Member" }}</span>
+        {% else %}
+          <span class="badge badge-free">Free Account</span>
+        {% endif %}
+        <form action="/auth/logout" method="post" style="margin: 0;">
+          <button type="submit" class="toolbar-btn secondary">Sign Out</button>
+        </form>
+      {% else %}
+        <a href="/auth/shopify/login" class="btn-primary">Sign in with ashme5280.com</a>
+      {% endif %}
+    </div>
+  </header>
 
-        <select id="library-sort"
-                class="library-sort-select"
-                onchange="filterAndSortLibrary()">
-          <option value="default">Sort: Default Order</option>
-          <option value="title-asc">Title (A → Z)</option>
-          <option value="title-desc">Title (Z → A)</option>
-          <option value="designer-asc">Designer (A → Z)</option>
-        </select>
+  {% if not customer %}
+    <div class="card">
+      <h1>Member Crochet Pattern Customizer</h1>
+      <p class="meta" style="font-size: 0.95rem; line-height: 1.5; margin-bottom: 1.25rem;">
+        Sign in with your <strong>ashme5280.com</strong> account to convert terminology (US/UK),
+        flip right- or left-handed instructions, rescale for your yarn weight and swatch gauge,
+        customize yarn colors, and save your row progress across devices.
+      </p>
+      <a href="/auth/shopify/login" class="btn-primary">Sign in with Shopify</a>
+    </div>
 
-        <button type="button" class="toolbar-btn secondary" onclick="resetLibraryFilters()">
-          Clear
-        </button>
-
-        <span id="library-count" class="library-count">
-          Showing {{ patterns|length }} of {{ patterns|length }} patterns
-        </span>
+  {% else %}
+    {% if is_admin %}
+      <div class="card">
+        <h2>Admin: Upload &amp; Parse Catalog Pattern</h2>
+        <p class="meta">Upload a PDF crochet pattern to add it to the member catalog.</p>
+        <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
+          <input type="file" name="file" accept=".pdf,application/pdf" required />
+          <input type="text" name="required_tier" class="input-text" placeholder="Optional Appstle tag (blank = all)" />
+          <label class="meta" style="display: inline-flex; align-items: center; gap: 0.35rem;">
+            <input type="checkbox" name="refresh" value="true" />
+            Force re-parse
+          </label>
+          <button type="submit">Upload &amp; Parse PDF</button>
+        </form>
       </div>
-
-      <ul id="pattern-list" class="pattern-list">
-        {% for p in patterns %}
-        <li class="pattern-item"
-                      data-pattern-id="{{ p.id }}"
-                      data-title="{{ (p.title or '')|lower }}"
-                      data-designer="{{ (p.designer or '')|lower }}"
-                      data-order="{{ loop.index0 }}">
-                    <div>
-                      <a href="/patterns/{{ p.id }}" class="pattern-link">{{ p.title }}</a>
-                      <span class="progress-pill" data-progress-badge style="display: none;"></span>
-                      <div class="meta">
-                        {% if p.designer %}by {{ p.designer }} · {% endif %}
-                        Source: {{ p.source_terminology.value }}
-                        {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
-                        {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
-                      </div>
-                    </div>
-            <div style="display: flex; align-items: center; gap: 0.85rem;">
-              <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
-              <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
-                    onsubmit="return confirm('Delete {{ p.title }}?');">
-                <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
-                  Delete
-                </button>
-              </form>
-            </div>
-          </li>
-        {% endfor %}
-      </ul>
-
-      <div id="library-empty-msg" class="library-empty-msg">
-        No patterns match your search.
-      </div>
-    {% else %}
-      <p class="meta">No patterns uploaded yet. Upload your first PDF above!</p>
     {% endif %}
-  </div>
+
+    {% if not customer.is_active_member and not is_admin %}
+      <div class="card" style="border-color: #fde68a; background: #fffbeb;">
+        <h2>Active Membership Required</h2>
+        <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 1rem;">
+          Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
+          <strong>ashme5280</strong> membership. Join on ashme5280.com to unlock interactive pattern customization and progress tracking.
+        </p>
+        <a href="https://ashme5280.com" class="btn-primary" target="_blank" rel="noopener">
+          View Membership Options
+        </a>
+      </div>
+    {% endif %}
+
+    <div class="card">
+      <h2>Pattern Library</h2>
+      {% if patterns %}
+        <div class="library-toolbar">
+          <input type="text"
+                 id="library-search"
+                 class="library-search-input"
+                 placeholder="Search patterns by title, designer, or yarn..."
+                 oninput="filterAndSortLibrary()" />
+
+          <select id="library-sort"
+                  class="library-sort-select"
+                  onchange="filterAndSortLibrary()">
+            <option value="default">Sort: Default Order</option>
+            <option value="title-asc">Title (A → Z)</option>
+            <option value="title-desc">Title (Z → A)</option>
+            <option value="designer-asc">Designer (A → Z)</option>
+          </select>
+
+          <button type="button" class="toolbar-btn secondary" onclick="resetLibraryFilters()">
+            Clear
+          </button>
+
+          <span id="library-count" class="library-count">
+            Showing {{ patterns|length }} of {{ patterns|length }} patterns
+          </span>
+        </div>
+
+        <ul id="pattern-list" class="pattern-list">
+          {% for p in patterns %}
+            {% set can_open = customer.is_active_member or is_admin %}
+            <li class="pattern-item"
+                data-pattern-id="{{ p.id }}"
+                data-title="{{ (p.title or '')|lower }}"
+                data-designer="{{ (p.designer or '')|lower }}"
+                data-order="{{ loop.index0 }}">
+              <div>
+                {% if can_open %}
+                  <a href="/patterns/{{ p.id }}" class="pattern-link">{{ p.title }}</a>
+                {% else %}
+                  <strong style="color: #6b7280;">{{ p.title }}</strong>
+                {% endif %}
+                <span class="progress-pill" data-progress-badge style="display: none;"></span>
+                <div class="meta">
+                  {% if p.designer %}by {{ p.designer }} · {% endif %}
+                  Source: {{ p.source_terminology.value }}
+                  {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
+                  {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
+                  {% if p.required_tier %} · Tier: {{ p.required_tier }}{% endif %}
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.85rem;">
+                {% if can_open %}
+                  <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+                {% else %}
+                  <span class="meta">Members Only</span>
+                {% endif %}
+
+                {% if is_admin %}
+                  <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
+                        onsubmit="return confirm('Delete {{ p.title }}?');">
+                    <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
+                      Delete
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+
+        <div id="library-empty-msg" class="library-empty-msg">
+          No patterns match your search.
+        </div>
+      {% else %}
+        <p class="meta">No patterns available in the catalog yet.</p>
+      {% endif %}
+    </div>
+  {% endif %}
 
   <script>
-  function filterAndSortLibrary() {
-        const listEl = document.getElementById('pattern-list');
-        if (!listEl) return;
+    const CURRENT_CUSTOMER_ID = document.body.dataset.customerId || '';
+    let serverProgressSummary = null;
 
-        const query = (document.getElementById('library-search')?.value || '').trim().toLowerCase();
-        const sortMode = document.getElementById('library-sort')?.value || 'default';
-        const items = Array.from(listEl.querySelectorAll('.pattern-item'));
+    function filterAndSortLibrary() {
+      const listEl = document.getElementById('pattern-list');
+      if (!listEl) return;
 
-        const sorted = items.slice().sort((a, b) => {
-          const titleA = a.dataset.title || '';
-          const titleB = b.dataset.title || '';
-          const desA = a.dataset.designer || '';
-          const desB = b.dataset.designer || '';
-          const orderA = parseInt(a.dataset.order || '0', 10);
-          const orderB = parseInt(b.dataset.order || '0', 10);
+      const query = (document.getElementById('library-search')?.value || '').trim().toLowerCase();
+      const sortMode = document.getElementById('library-sort')?.value || 'default';
+      const items = Array.from(listEl.querySelectorAll('.pattern-item'));
 
-          if (sortMode === 'title-asc') return titleA.localeCompare(titleB) || (orderA - orderB);
-          if (sortMode === 'title-desc') return titleB.localeCompare(titleA) || (orderA - orderB);
-          if (sortMode === 'designer-asc') {
-            if (!desA && desB) return 1;
-            if (desA && !desB) return -1;
-            return desA.localeCompare(desB) || titleA.localeCompare(titleB);
-          }
-          return orderA - orderB;
-        });
+      const sorted = items.slice().sort((a, b) => {
+        const titleA = a.dataset.title || '';
+        const titleB = b.dataset.title || '';
+        const desA = a.dataset.designer || '';
+        const desB = b.dataset.designer || '';
+        const orderA = parseInt(a.dataset.order || '0', 10);
+        const orderB = parseInt(b.dataset.order || '0', 10);
 
-        let visibleCount = 0;
-        sorted.forEach(item => {
-          listEl.appendChild(item);
-          const matches = !query || item.textContent.toLowerCase().includes(query);
-          item.style.display = matches ? 'flex' : 'none';
-          if (matches) visibleCount += 1;
-        });
-
-        renderLibraryProgressBadges();
-
-        const countEl = document.getElementById('library-count');
-        if (countEl) {
-          countEl.textContent = `Showing ${visibleCount} of ${items.length} patterns`;
+        if (sortMode === 'title-asc') return titleA.localeCompare(titleB) || (orderA - orderB);
+        if (sortMode === 'title-desc') return titleB.localeCompare(titleA) || (orderA - orderB);
+        if (sortMode === 'designer-asc') {
+          if (!desA && desB) return 1;
+          if (desA && !desB) return -1;
+          return desA.localeCompare(desB) || titleA.localeCompare(titleB);
         }
-        const emptyEl = document.getElementById('library-empty-msg');
-        if (emptyEl) {
-          emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
-        }
+        return orderA - orderB;
+      });
+
+      let visibleCount = 0;
+      sorted.forEach(item => {
+        listEl.appendChild(item);
+        const matches = !query || item.textContent.toLowerCase().includes(query);
+        item.style.display = matches ? 'flex' : 'none';
+        if (matches) visibleCount += 1;
+      });
+
+      renderLibraryProgressBadges();
+
+      const countEl = document.getElementById('library-count');
+      if (countEl) {
+        countEl.textContent = `Showing ${visibleCount} of ${items.length} patterns`;
       }
+      const emptyEl = document.getElementById('library-empty-msg');
+      if (emptyEl) {
+        emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
+      }
+    }
 
     function resetLibraryFilters() {
       const searchInput = document.getElementById('library-search');
@@ -215,53 +295,78 @@
     }
 
     function getSavedRowStatsForPattern(patternId) {
-          if (!patternId) return { doneRows: 0, partialSts: 0 };
-          const prefix = patternId + ':';
-          let doneRows = 0;
-          let partialSts = 0;
+      if (!patternId || !CURRENT_CUSTOMER_ID) return { doneRows: 0, partialSts: 0 };
 
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (!key || !key.startsWith(prefix)) continue;
+      // Prefer authoritative PostgreSQL summary once loaded
+      if (serverProgressSummary && Object.prototype.hasOwnProperty.call(serverProgressSummary, patternId)) {
+        const entry = serverProgressSummary[patternId] || {};
+        return {
+          doneRows: Number(entry.done_rows || 0),
+          partialSts: Number(entry.partial_sts || 0),
+        };
+      }
 
-            const subKey = key.slice(prefix.length);
-            if (subKey.endsWith(':sts')) {
-              const baseKey = key.slice(0, -4);
-              if (localStorage.getItem(baseKey) !== '1') {
-                const sts = parseInt(localStorage.getItem(key) || '0', 10);
-                if (sts > 0) partialSts += sts;
-              }
-            } else if (localStorage.getItem(key) === '1') {
-              doneRows += 1;
-            }
+      // Fallback to local cache (used immediately before fetch resolves or offline)
+      const prefix = `${CURRENT_CUSTOMER_ID}:${patternId}:`;
+      let doneRows = 0;
+      let partialSts = 0;
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(prefix)) continue;
+
+        const subKey = key.slice(prefix.length);
+        if (subKey.endsWith(':sts')) {
+          const baseKey = key.slice(0, -4);
+          if (localStorage.getItem(baseKey) !== '1') {
+            const sts = parseInt(localStorage.getItem(key) || '0', 10);
+            if (sts > 0) partialSts += sts;
           }
-
-          return { doneRows, partialSts };
+        } else if (localStorage.getItem(key) === '1') {
+          doneRows += 1;
         }
+      }
 
-        function renderLibraryProgressBadges() {
-          document.querySelectorAll('#pattern-list .pattern-item').forEach(item => {
-            const badge = item.querySelector('[data-progress-badge]');
-            if (!badge) return;
+      return { doneRows, partialSts };
+    }
 
-            const { doneRows, partialSts } = getSavedRowStatsForPattern(item.dataset.patternId);
-            badge.classList.remove('started', 'finished');
+    function renderLibraryProgressBadges() {
+      document.querySelectorAll('#pattern-list .pattern-item').forEach(item => {
+        const badge = item.querySelector('[data-progress-badge]');
+        if (!badge) return;
 
-            if (doneRows > 0) {
-              badge.textContent = `${doneRows.toLocaleString()} ${doneRows === 1 ? 'row' : 'rows'} done`;
-              badge.classList.add('finished');
-              badge.style.display = 'inline-flex';
-            } else if (partialSts > 0) {
-              badge.textContent = `${partialSts.toLocaleString()} sts in progress`;
-              badge.classList.add('started');
-              badge.style.display = 'inline-flex';
-            } else {
-              badge.textContent = '';
-              badge.style.display = 'none';
-            }
-          });
+        const { doneRows, partialSts } = getSavedRowStatsForPattern(item.dataset.patternId);
+        badge.classList.remove('started', 'finished');
+
+        if (doneRows > 0) {
+          badge.textContent = `${doneRows.toLocaleString()} ${doneRows === 1 ? 'row' : 'rows'} done`;
+          badge.classList.add('finished');
+          badge.style.display = 'inline-flex';
+        } else if (partialSts > 0) {
+          badge.textContent = `${partialSts.toLocaleString()} sts in progress`;
+          badge.classList.add('started');
+          badge.style.display = 'inline-flex';
+        } else {
+          badge.textContent = '';
+          badge.style.display = 'none';
         }
+      });
+    }
+
+    async function hydrateLibraryProgressFromServer() {
+      if (!CURRENT_CUSTOMER_ID || !document.getElementById('pattern-list')) return;
+      try {
+        const resp = await fetch('/api/progress/summary', { credentials: 'same-origin' });
+        if (!resp.ok) return;
+        serverProgressSummary = await resp.json();
         renderLibraryProgressBadges();
-      </script>
+      } catch (_) {
+        // Keep localStorage-derived badges on network error
+      }
+    }
+
+    renderLibraryProgressBadges();
+    hydrateLibraryProgressFromServer();
+  </script>
 </body>
 </html>
