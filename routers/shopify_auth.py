@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import secrets
+import time
 from datetime import datetime, timezone
 
 import httpx
@@ -81,8 +82,6 @@ def match_appstle_tag(tags: list[str]) -> tuple[bool, str | None]:
 
 def verify_shopify_webhook_hmac(raw_body: bytes, hmac_header: str | None) -> bool:
     """Verify X-Shopify-Hmac-Sha256 header against the raw request body."""
-    if not SHOPIFY_WEBHOOK_SECRET or not hmac_header:
-        return False
     digest = hmac.new(
         SHOPIFY_WEBHOOK_SECRET.encode("utf-8"),
         raw_body,
@@ -120,14 +119,68 @@ async def sync_customer_redis_sessions(
 
     return updated_count
 
+_TOKEN_CACHE: dict[str, float | str | None] = {
+    "access_token": None,
+    "expires_at": 0.0,
+}
+
+
+def get_shopify_store_domain() -> str:
+    return (
+        os.environ.get("SHOPIFY_STORE_DOMAIN")
+        or os.environ.get("SHOPIFY_SHOP_DOMAIN")
+        or "ashme5280.myshopify.com"
+    ).strip()
+
+
+async def get_shopify_admin_token(force_refresh: bool = False) -> str:
+    now = time.monotonic()
+    cached_token = _TOKEN_CACHE.get("access_token")
+    expires_at = float(_TOKEN_CACHE.get("expires_at") or 0.0)
+
+    if not force_refresh and cached_token and now < expires_at - 300:
+        return str(cached_token)
+
+    store_domain = get_shopify_store_domain()
+    admin_client_id = (os.environ.get("SHOPIFY_ADMIN_CLIENT_ID") or "").strip()
+    admin_client_secret = (os.environ.get("SHOPIFY_ADMIN_CLIENT_SECRET") or "").strip()
+
+    if admin_client_id and admin_client_secret:
+        token_url = f"https://{store_domain}/admin/oauth/access_token"
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                token_url,
+                data={
+                    "client_id": admin_client_id,
+                    "client_secret": admin_client_secret,
+                    "grant_type": "client_credentials",
+                },
+            )
+            if not resp.is_success:
+                raise RuntimeError(
+                    f"Admin token exchange failed ({resp.status_code}): {resp.text}"
+                )
+            payload = resp.json()
+
+        access_token = payload["access_token"]
+        expires_in = float(payload.get("expires_in") or 86399)
+        _TOKEN_CACHE["access_token"] = access_token
+        _TOKEN_CACHE["expires_at"] = now + expires_in
+        return access_token
+
+    static_token = (os.environ.get("SHOPIFY_ADMIN_ACCESS_TOKEN") or "").strip()
+    if static_token:
+        return static_token
+
+    raise RuntimeError(
+        "Missing SHOPIFY_ADMIN_CLIENT_ID / SHOPIFY_ADMIN_CLIENT_SECRET (or SHOPIFY_ADMIN_ACCESS_TOKEN)"
+    )
 
 async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str | None]:
     """Query Shopify Admin GraphQL API for Appstle-applied customer tags."""
-    if not SHOPIFY_ADMIN_TOKEN:
-        return False, None
-
+    admin_token = await get_shopify_admin_token()
     normalized_gid = normalize_shopify_customer_gid(shopify_customer_gid)
-    url = f"https://{SHOPIFY_SHOP_DOMAIN}/admin/api/2025-10/graphql.json"
+    url = f"https://{get_shopify_store_domain()}/admin/api/2025-10/graphql.json"
     query = """
     query($id: ID!) {
       customer(id: $id) {
@@ -140,11 +193,14 @@ async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str
         resp = await client.post(
             url,
             headers={
-                "X-Shopify-Access-Token": SHOPIFY_ADMIN_TOKEN,
+                "X-Shopify-Access-Token": admin_token,
                 "Content-Type": "application/json",
             },
             json={"query": query, "variables": {"id": normalized_gid}},
         )
+        if resp.status_code == 401:
+            _TOKEN_CACHE["access_token"] = None
+            _TOKEN_CACHE["expires_at"] = 0.0
         resp.raise_for_status()
         data = resp.json()
 

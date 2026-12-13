@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -18,7 +19,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from schemas.pattern_ast import ConstructionType, ParsedPatternDocument, Terminology
 
 if TYPE_CHECKING:
-    from models.customer import PatternProgress
+    from models.customer import PatternProgress, ProgressPhoto
 
 
 class Base(DeclarativeBase):
@@ -68,6 +69,92 @@ class Pattern(Base):
     pattern_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     colors: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
 
+    admin_overrides: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    updated_by_admin_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("shopify_customers.id", ondelete="SET NULL"), nullable=True
+    )
+
+    progress_photos: Mapped[list["ProgressPhoto"]] = relationship(
+        back_populates="pattern", cascade="all, delete-orphan"
+    )
+
+    @property
+    def effective_title(self) -> str:
+        return (self.admin_overrides or {}).get("title") or self.title
+
+    @property
+    def effective_designer(self) -> str | None:
+        overrides = self.admin_overrides or {}
+        return overrides["designer"] if "designer" in overrides else self.designer
+
+    @property
+    def effective_pattern_note(self) -> str | None:
+        overrides = self.admin_overrides or {}
+        return overrides["pattern_note"] if "pattern_note" in overrides else self.pattern_note
+
+    @property
+    def effective_colors(self) -> list[dict[str, Any]]:
+        """Applies admin color label/hex overrides on top of parsed colors."""
+        color_overrides = (self.admin_overrides or {}).get("color_labels") or {}
+        result = []
+        for col in self.colors or []:
+            updated = dict(col)
+            orig_name = updated.get("name")
+            if orig_name and orig_name in color_overrides:
+                override_val = color_overrides.get(orig_name)
+                if override_val is None and orig_name:
+                    lower_map = {str(k).lower(): v for k, v in color_overrides.items()}
+                    override_val = lower_map.get(orig_name.lower())
+                if isinstance(override_val, dict):
+                    updated.update(override_val)
+                elif isinstance(override_val, str) and override_val.strip():
+                    updated["label"] = override_val.strip()
+            result.append(updated)
+        return result
+
+    @property
+    def effective_supplies(self) -> list[dict[str, Any]]:
+        """Returns admin-edited supplies list if present, otherwise serialized PatternSupply rows."""
+        overrides = self.admin_overrides or {}
+        if "supplies" in overrides and overrides["supplies"] is not None:
+            return overrides["supplies"]
+        return [
+            {
+                "id": str(s.id),
+                "item_type": s.item_type,
+                "name": s.name,
+                "color_code": s.color_code,
+                "pill_color": s.pill_color,
+                "yarn_weight": s.yarn_weight,
+                "quantity": s.quantity,
+                "unit": s.unit,
+            }
+            for s in self.supplies
+        ]
+
+    @property
+    def effective_profile_photo_key(self) -> str | None:
+        overrides = self.admin_overrides or {}
+        val = overrides.get("profile_photo_key")
+        return val.strip() if isinstance(val, str) and val.strip() else None
+
+    @property
+    def effective_gallery_photo_keys(self) -> list[str]:
+        overrides = self.admin_overrides or {}
+        raw = overrides.get("gallery_photo_keys")
+        if not isinstance(raw, list):
+            return []
+        seen: set[str] = set()
+        result: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                key = item.strip()
+                if key and key not in seen:
+                    seen.add(key)
+                    result.append(key)
+        return result
 
 class PatternSupply(Base):
     __tablename__ = "pattern_supplies"

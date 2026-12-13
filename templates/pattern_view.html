@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ pattern.title }} — Customized Pattern</title>
+  <title>{{ effective_title or pattern.title }} — Customized Pattern</title>
   <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_view.css') }}" />
 </head>
 <body
@@ -12,9 +12,10 @@
   data-customer-id="{{ customer.id }}"
   data-progress-url="/api/patterns/{{ pattern_id }}/progress"
 >
-  <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
+  <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
     <a href="/" style="color:#2563eb; text-decoration:none; font-weight:600;">&larr; Back to Pattern Library</a>
-    <div style="display:flex; align-items:center; gap:0.75rem;">
+    <div style="display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+      <a href="/community/photos?pattern_id={{ pattern_id }}" style="color:#2563eb; text-decoration:none; font-weight:600;">Community Gallery</a>
       <span id="progress-sync-status" style="font-size:0.82rem; color:#6b7280;" aria-live="polite">Saved</span>
       <span style="font-size:0.85rem; color:#6b7280;">{{ customer.display_name or customer.email }}</span>
       <form action="/auth/logout" method="post" style="margin:0;">
@@ -23,10 +24,14 @@
     </div>
   </header>
 
-  {# Build per-pattern color lookup dictionary from pattern.colors (including pattern-specific aliases) #}
+  {# Build per-pattern color lookup dictionary from active colors (including pattern-specific aliases) #}
+  {% set active_colors = effective_colors if (effective_colors is defined and effective_colors) else (pattern.colors or []) %}
   {% set color_map = {} %}
-  {% for c in (pattern.colors or []) %}
+  {% for c in active_colors %}
     {% set _ = color_map.update({c.name.lower(): c}) %}
+    {% if c.label %}
+      {% set _ = color_map.update({c.label.lower(): c}) %}
+    {% endif %}
     {% if c.display_name %}
       {% set _ = color_map.update({c.display_name.lower(): c}) %}
     {% endif %}
@@ -40,20 +45,64 @@
     {% set color_key = (c.name if c else (tok.color or '')).lower() %}
     {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
     {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
+    {% set badge_color_text = (c.label if (c and c.label) else tok.color) %}
     <span class="color-pill"
           data-color-key="{{ color_key }}"
+          data-color-pill="{{ c.name if c else (tok.color or '') }}"
           data-end-sts="{{ end_sts }}"
           title="Click to mark up to stitch {{ end_sts }} complete"
           onclick="setRowStitchProgress(this, event)"
           style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-      {{ tok.count }}{% if tok.color %} {{ tok.color }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+      {{ tok.count }}{% if badge_color_text %} {{ badge_color_text }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
     </span>
   {% endmacro %}
 
   <div class="card">
-    <h1>{{ pattern.title }}</h1>
-    {% if pattern.designer %}<p>Designer: <strong>{{ pattern.designer }}</strong></p>{% endif %}
     <span class="badge">{{ pattern.scaling_summary }}</span>
+
+    <!-- Pattern Title + Profile Photo on the Right -->
+    <div class="pattern-header-row" style="display:flex; justify-content:space-between; align-items:flex-start; gap:1.25rem; flex-wrap:wrap; margin:0.65rem 0 1rem;">
+      <div style="flex:1; min-width:240px;">
+        <h1 id="pattern-title-display" data-pattern-title style="margin:0 0 0.35rem 0;">{{ effective_title or pattern.title }}</h1>
+        {% set shown_designer = effective_designer if effective_designer is defined else pattern.designer %}
+        {% if shown_designer %}
+          <p style="margin:0;" class="meta">by <strong data-pattern-designer>{{ shown_designer }}</strong></p>
+        {% endif %}
+      </div>
+
+      <div class="pattern-profile-box" style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
+        {% if profile_photo_url %}
+          <img id="pattern-profile-img"
+               src="{{ profile_photo_url }}"
+               alt="{{ effective_title or pattern.title }} profile photo"
+               style="width:112px; height:112px; object-fit:cover; border-radius:10px; border:1px solid #e5e7eb;" />
+        {% else %}
+          <div id="pattern-profile-placeholder"
+               style="width:112px; height:112px; border-radius:10px; border:1px dashed #cbd5e1; background:#f8fafc; display:flex; align-items:center; justify-content:center; font-size:0.78rem; color:#64748b; text-align:center; padding:0.4rem;">
+            No profile photo
+          </div>
+        {% endif %}
+
+        {% if is_admin %}
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
+            <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
+              Upload Profile
+              <input type="file"
+                     id="profile-photo-file"
+                     accept="image/*"
+                     style="display:none;"
+                     onchange="uploadPatternMedia('profile')" />
+            </label>
+            <button type="button"
+                    class="toolbar-btn secondary"
+                    onclick="openCustomerGalleryPicker('profile')">
+              Pick from Gallery
+            </button>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
     <div class="project-progress-wrap" id="project-progress-wrap">
       <div class="project-progress-header">
         <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
@@ -164,9 +213,58 @@
   </div>
 
   <div class="card">
+    <!-- Additional Pattern Photos (Above Supplies List) -->
+    <section id="pattern-additional-photos"
+             style="margin-bottom:1.25rem; padding-bottom:1rem; border-bottom:1px solid #e5e7eb;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+        <strong>More Pattern Photos</strong>
+
+        {% if is_admin %}
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+            <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
+              + Upload Photo
+              <input type="file"
+                     id="gallery-photo-file"
+                     accept="image/*"
+                     style="display:none;"
+                     onchange="uploadPatternMedia('gallery')" />
+            </label>
+            <button type="button"
+                    class="toolbar-btn secondary"
+                    onclick="openCustomerGalleryPicker('gallery')">
+              + Choose from Customer Gallery
+            </button>
+          </div>
+        {% endif %}
+      </div>
+
+      <div id="pattern-gallery-strip" style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+        {% for item in pattern_gallery_photos %}
+          <div class="pattern-extra-thumb"
+               data-storage-key="{{ item.storage_key }}"
+               style="position:relative; width:108px; height:108px;">
+            <img src="{{ item.image_url }}"
+                 alt="Additional pattern photo"
+                 style="width:100%; height:100%; object-fit:cover; border-radius:8px; border:1px solid #e5e7eb;" />
+            {% if is_admin %}
+              <button type="button"
+                      title="Remove photo"
+                      onclick="removeGalleryPhoto('{{ item.storage_key | e }}')"
+                      style="position:absolute; top:4px; right:4px; background:rgba(17,24,39,0.78); color:#fff; border:none; border-radius:999px; width:22px; height:22px; font-size:12px; line-height:1; cursor:pointer; padding:0;">
+                &times;
+              </button>
+            {% endif %}
+          </div>
+        {% else %}
+          <span id="no-extra-photos-msg" class="meta">No additional photos added yet.</span>
+        {% endfor %}
+      </div>
+    </section>
+
+    {% set active_supplies = effective_supplies if (effective_supplies is defined and effective_supplies is not none) else pattern.supplies %}
     <h2>Supplies List</h2>
     <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
-      {% for s in pattern.supplies %}
+      {% for s in active_supplies %}
         <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
           {% if s.item_type == "yarn" %}
             {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
@@ -174,34 +272,38 @@
               {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
               <span class="color-pill"
                     data-color-key="{{ supply_color_key }}"
+                    data-color-pill="{{ c.name if c else s.pill_color }}"
                     style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-                {{ c.name if c else s.pill_color }}
+                {{ c.label or c.name if c else s.pill_color }}
               </span>
             {% endif %}
             <strong>{{ s.name }}</strong>
             {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
             {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
-            {% if s.scaled_quantity is not none %}
-              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }}</strong> {{ s.unit or "skeins" }}</span>
+            {% set qty_val = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else s.quantity %}
+            {% if qty_val is not none %}
+              <span>— <strong>{{ "%g"|format(qty_val) }}</strong> {{ s.unit or "skeins" }}</span>
             {% endif %}
 
           {% elif s.item_type == "hook" %}
             <strong>Crochet Hook</strong>
-            {% if s.scaled_quantity is not none %}
-              <span>— <strong>{{ "%g"|format(s.scaled_quantity) }} {{ s.unit or "mm" }}</strong></span>
+            {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
+            {% if qty is not none %}
+              <span>— <strong>{{ "%g"|format(qty) }} {{ s.unit or "mm" }}</strong></span>
             {% endif %}
 
           {% else %}
             <strong>{{ s.name }}</strong>
-            {% if s.scaled_quantity is not none and s.unit and s.unit != "pcs" %}
-              <span>— {{ "%g"|format(s.scaled_quantity) }} {{ s.unit }}</span>
+            {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
+            {% if qty is not none %}
+              <span>— {{ "%g"|format(qty) }} {{ s.unit or "" }}</span>
             {% endif %}
           {% endif %}
         </li>
       {% endfor %}
     </ul>
 
-    {% if pattern.colors %}
+    {% if active_colors %}
       <details class="palette-details" id="palette-editor-details">
         <summary class="gauge-summary">
           <span class="gauge-arrow">▶</span>
@@ -218,13 +320,14 @@
           </div>
 
           <div class="palette-grid">
-            {% for c in pattern.colors %}
+            {% for c in active_colors %}
               <div class="palette-item">
                 <div class="palette-item-info">
                   <span class="color-pill"
                         data-color-key="{{ c.name.lower() }}"
+                        data-color-pill="{{ c.name }}"
                         style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
-                    {{ c.name }}
+                    {{ c.label or c.name }}
                   </span>
                   {% if c.display_name and c.display_name.lower() != c.name.lower() %}
                     <span style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
@@ -245,6 +348,67 @@
           </div>
         </div>
       </details>
+
+      {% if is_admin %}
+        <div class="admin-toolbar" style="margin: 1rem 0; display: flex; gap: 0.5rem; align-items: center;">
+          <button type="button" id="open-admin-edit-btn" class="btn btn-secondary">
+            Edit Pattern Details (Admin)
+          </button>
+          <span id="admin-save-status" style="font-size: 0.875rem; color: #4b5563;"></span>
+        </div>
+
+        <dialog id="admin-pattern-modal" style="max-width: 720px; width: 95%; border-radius: 10px; padding: 1.5rem; border: 1px solid #d1d5db;">
+          <form id="admin-pattern-form" method="dialog" data-pattern-id="{{ pattern_id }}">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+              <h2 style="margin: 0; font-size: 1.25rem;">Edit Pattern Details (Applies to All Viewers)</h2>
+              <button type="button" id="close-admin-edit-btn" aria-label="Close">✕</button>
+            </div>
+
+            <div style="display: grid; gap: 0.75rem; margin-bottom: 1rem;">
+              <label>
+                <strong>Title</strong>
+                <input type="text" name="title" value="{{ effective_title }}" required style="width: 100%; padding: 0.45rem;" />
+              </label>
+
+              <label>
+                <strong>Designer</strong>
+                <input type="text" name="designer" value="{{ effective_designer }}" style="width: 100%; padding: 0.45rem;" />
+              </label>
+
+              <label>
+                <strong>Pattern Note</strong>
+                <textarea name="pattern_note" rows="4" style="width: 100%; padding: 0.45rem;">{{ effective_pattern_note }}</textarea>
+              </label>
+            </div>
+
+            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+              <legend><strong>Color Label Pills</strong></legend>
+              <div id="admin-color-pills-list" style="display: grid; gap: 0.5rem;"></div>
+            </fieldset>
+
+            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+              <legend><strong>Supplies List</strong></legend>
+              <div id="admin-supplies-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+              <button type="button" id="admin-add-supply-btn">+ Add Supply Item</button>
+            </fieldset>
+
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 1.25rem;">
+              <button type="button" id="admin-clear-overrides-btn" style="color: #991b1b;">
+                Reset All Overrides to Parsed
+              </button>
+              <div style="display: flex; gap: 0.5rem;">
+                <button type="button" id="cancel-admin-edit-btn">Cancel</button>
+                <button type="submit" id="save-admin-edit-btn">Save Changes for Everyone</button>
+              </div>
+            </div>
+          </form>
+        </dialog>
+
+        <script id="admin-initial-data" type="application/json">
+          {{ {"colors": effective_colors, "supplies": effective_supplies} | tojson }}
+        </script>
+        <script src="{{ url_for('static', path='js/pattern_admin_edit.js') }}" defer></script>
+      {% endif %}
 
       <details class="chart-details" id="chart-preview-details" ontoggle="if (this.open) renderTapestryChart();">
         <summary class="gauge-summary">
@@ -288,12 +452,106 @@
   </div>
 
   {# Top Global Stitch Callout Box #}
-  {% if pattern.pattern_note or pattern.default_stitch %}
+  {% set shown_note = effective_pattern_note if effective_pattern_note is defined else pattern.pattern_note %}
+  {% if shown_note or pattern.default_stitch %}
     <div class="pattern-note">
       <strong>Pattern Note:</strong>
-      {{ pattern.pattern_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".") }}
+      <span data-pattern-note>{{ shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".") }}</span>
     </div>
   {% endif %}
+
+  <div class="card" id="progress-photos-card" data-pattern-id="{{ pattern_id }}">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+      <div>
+        <h2 style="margin: 0;">My Progress Photos</h2>
+        <p style="margin: 0.25rem 0 0; font-size: 0.85rem; color: #6b7280;">
+          Save private WIP snapshots for yourself, or submit photos to the community gallery (reviewed before publishing).
+        </p>
+      </div>
+      <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+        <a href="/community/photos?pattern_id={{ pattern_id }}"
+           class="toolbar-btn secondary"
+           style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;">
+          View Community Gallery &rarr;
+        </a>
+        {% if is_admin %}
+          <a href="/admin/moderation/photos"
+             class="toolbar-btn secondary"
+             style="text-decoration: none; border-color: #d97706; color: #92400e;">
+            Admin Photo Queue
+          </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <form id="progress-photo-upload-form"
+          enctype="multipart/form-data"
+          style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.9rem; margin-bottom: 1rem;">
+      <div class="controls-grid" style="margin-bottom: 0.75rem;">
+        <label>
+          Choose Photo (JPEG, PNG, WebP &middot; max 8 MB)
+          <input type="file"
+                 id="progress-photo-file"
+                 name="file"
+                 accept="image/jpeg,image/png,image/webp"
+                 required />
+        </label>
+
+        <label>
+          Visibility
+          <select id="progress-photo-visibility" name="visibility">
+            <option value="private" selected>Private (Only Me)</option>
+            <option value="public">Share with Community (Admin Approved)</option>
+          </select>
+        </label>
+
+        <label>
+          Row # (optional)
+          <input type="number"
+                 id="progress-photo-row"
+                 name="row_number"
+                 min="1"
+                 placeholder="e.g. 42" />
+        </label>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;">
+        <label style="flex: 1; min-width: 220px;">
+          Caption / Yarn Notes (optional)
+          <input type="text"
+                 id="progress-photo-caption"
+                 name="caption"
+                 maxlength="300"
+                 placeholder="e.g. Made with Loops & Threads Impeccable on a 4.0mm hook" />
+        </label>
+
+        <button type="submit" id="progress-photo-submit-btn">
+          Upload Photo
+        </button>
+      </div>
+
+      <p id="progress-photo-privacy-hint" style="margin: 0.55rem 0 0; font-size: 0.8rem; color: #4b5563;">
+        Private photos are visible only to your account. EXIF/GPS camera metadata is automatically stripped on upload.
+      </p>
+      <div id="progress-photo-status" aria-live="polite" style="margin-top: 0.45rem; font-size: 0.85rem;"></div>
+    </form>
+
+    <div id="my-progress-photos-grid"
+         style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem;">
+      <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">Loading your photos...</p>
+    </div>
+
+    <details style="margin-top: 1rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;">
+      <summary class="gauge-summary" style="cursor: pointer;">
+        <span class="gauge-arrow">▶</span>
+        Community WIP &amp; Finished Photos for This Pattern (<span id="community-photo-count">0</span>)
+      </summary>
+      <div id="pattern-community-photos-grid"
+           style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem; margin-top: 0.75rem;">
+        <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">No approved community photos yet—be the first to share!</p>
+      </div>
+    </details>
+  </div>
 
   {% for sec in pattern.sections %}
     <div class="card section-card">
@@ -381,9 +639,150 @@
     </div>
   {% endfor %}
 
+  {% if is_admin %}
+  <div id="customer-gallery-modal"
+       style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+    <div style="background:#fff; border-radius:12px; max-width:680px; width:100%; max-height:82vh; overflow:auto; padding:1.25rem; box-shadow:0 20px 40px rgba(0,0,0,0.2);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem;">
+        <h3 id="gallery-picker-title" style="margin:0;">Select Photo from Customer Gallery</h3>
+        <button type="button" class="toolbar-btn secondary" onclick="closeCustomerGalleryPicker()">Close</button>
+      </div>
+      <div id="gallery-picker-grid"
+           style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.75rem;">
+        <p class="meta">Loading customer photos...</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PATTERN_ID = "{{ pattern_id }}";
+    let activeGalleryTarget = 'profile';
+
+    async function uploadPatternMedia(target) {
+      const inputId = target === 'profile' ? 'profile-photo-file' : 'gallery-photo-file';
+      const fileInput = document.getElementById(inputId);
+      const file = fileInput?.files?.[0];
+      if (!file) return;
+
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const endpoint = target === 'profile'
+        ? `/api/admin/patterns/${PATTERN_ID}/profile-photo`
+        : `/api/admin/patterns/${PATTERN_ID}/gallery-photos`;
+
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+      });
+      fileInput.value = '';
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        alert(err.detail || 'Failed to upload photo.');
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function openCustomerGalleryPicker(target) {
+      activeGalleryTarget = target;
+      const modal = document.getElementById('customer-gallery-modal');
+      const titleEl = document.getElementById('gallery-picker-title');
+      const gridEl = document.getElementById('gallery-picker-grid');
+
+      titleEl.textContent = target === 'profile'
+        ? 'Set Profile Photo from Customer Gallery'
+        : 'Add Photo from Customer Gallery';
+      gridEl.innerHTML = '<p class="meta">Loading customer photos...</p>';
+      modal.style.display = 'flex';
+
+      const resp = await fetch(`/api/admin/patterns/${PATTERN_ID}/gallery-candidates?scope=all`, {
+        credentials: 'same-origin',
+      });
+      if (!resp.ok) {
+        gridEl.innerHTML = '<p class="meta">Could not load customer gallery photos.</p>';
+        return;
+      }
+
+      const photos = await resp.json();
+      if (!photos.length) {
+        gridEl.innerHTML = '<p class="meta">No customer photos uploaded for this pattern yet.</p>';
+        return;
+      }
+
+      gridEl.innerHTML = '';
+      photos.forEach(photo => {
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid #e5e7eb; border-radius:8px; padding:0.5rem; display:flex; flex-direction:column; gap:0.4rem;';
+
+        const img = document.createElement('img');
+        img.src = photo.image_url;
+        img.alt = photo.caption || 'Customer photo';
+        img.style.cssText = 'width:100%; height:110px; object-fit:cover; border-radius:6px;';
+
+        const meta = document.createElement('div');
+        meta.style.cssText = 'font-size:0.75rem; color:#4b5563; line-height:1.3;';
+        const who = photo.uploader_email ? `${photo.author_label} (${photo.uploader_email})` : photo.author_label;
+        meta.textContent = `${who}${photo.row_number ? ` · Row ${photo.row_number}` : ''}`;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'toolbar-btn';
+        btn.textContent = target === 'profile' ? 'Use as Profile' : 'Add Photo';
+        btn.onclick = () => selectCustomerGalleryPhoto(photo.storage_key);
+
+        card.append(img, meta, btn);
+        gridEl.appendChild(card);
+      });
+    }
+
+    function closeCustomerGalleryPicker() {
+      const modal = document.getElementById('customer-gallery-modal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    async function selectCustomerGalleryPhoto(storageKey) {
+      const formData = new FormData();
+      formData.append('storage_key', storageKey);
+
+      const endpoint = activeGalleryTarget === 'profile'
+        ? `/api/admin/patterns/${PATTERN_ID}/profile-photo`
+        : `/api/admin/patterns/${PATTERN_ID}/gallery-photos`;
+
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        alert(err.detail || 'Could not apply selected photo.');
+        return;
+      }
+      closeCustomerGalleryPicker();
+      window.location.reload();
+    }
+
+    async function removeGalleryPhoto(storageKey) {
+      if (!confirm('Remove this photo from the pattern gallery strip?')) return;
+      const resp = await fetch(`/api/admin/patterns/${PATTERN_ID}/gallery-photos`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storage_key: storageKey }),
+        credentials: 'same-origin',
+      });
+      if (resp.ok) {
+        window.location.reload();
+      }
+    }
+  </script>
+  {% endif %}
+
   <script src="{{ url_for('static', path='js/pattern_progress.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_palette.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_filters.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
+  <script src="{{ url_for('static', path='js/pattern_photos.js') }}" defer></script>
 </body>
 </html>

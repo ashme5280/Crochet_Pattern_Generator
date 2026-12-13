@@ -1,6 +1,6 @@
 # Crochet Pattern Customizer & Generator (`patterns.ashme5280.com`)
 
-A FastAPI + PostgreSQL web application for parsing, customizing, and tracking crochet patterns—built for **ashme5280** members working through detailed graphgan and multi-color projects with account-synced stitch-by-stitch progress tracking, custom yarn palette previews, an interactive tapestry color chart, JSON progress backups, and printer-friendly PDF exports.
+A FastAPI + PostgreSQL web application for parsing, customizing, and tracking crochet patterns—built for **ashme5280** members working through detailed graphgan and multi-color projects with account-synced stitch-by-stitch progress tracking, custom yarn palette previews, an interactive tapestry color chart, progress photos, community gallery sharing, JSON progress backups, and printer-friendly PDF exports.
 
 ## Features
 
@@ -20,6 +20,11 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 - **Account-Synced Interactive Tracker & Customizer (`templates/pattern_view.html`):**
   - Persists completed rows, per-row stitch counts, and custom yarn palette overrides directly to PostgreSQL (`PatternProgress`) per signed-in customer, with `localStorage` fallback and JSON backup export/import.
   - Includes an HTML5 canvas tapestry chart renderer, per-section jump-to-row and color/text filters, live shade contrast picker, and printer-friendly PDF export (`services/pdf_exporter.py`).
+- **Progress Photos, Community Gallery & Moderation (`routers/progress_photos.py`, `services/progress_photo_storage.py`):**
+  - Lets members upload private WIP photos or submit public photos to the community gallery (`/community/photos`), stripping EXIF/GPS metadata and encoding images to WebP via local or S3-compatible storage backends.
+  - Supports customizable gallery display attribution (`By Admin`, `By <nickname>`, or `By member`) via `/api/me/gallery-nickname`, plus an admin moderation queue and audit log (`/admin/moderation/photos`).
+- **Admin Pattern Overrides & Pattern Media (`routers/pattern_admin.py`):**
+  - Enables admins to edit pattern titles, designers, pattern notes, color label pills, and supplies lists, as well as set a pattern's profile photo and additional gallery photos via upload or existing customer gallery photos.
 - **Shared Member Pattern Catalog (`templates/index.html`):**
   - Admin PDF upload (`/patterns/upload`), publish/tier visibility controls, live search, sorting (**Default Order**, **Title A → Z / Z → A**, **Designer A → Z**), and saved progress badges.
 
@@ -28,7 +33,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 - **Backend:** Python 3.13, FastAPI, Uvicorn, Pydantic v2
 - **Database & Migrations:** PostgreSQL, SQLAlchemy (asyncpg), Alembic
 - **Sessions & Auth:** Redis (`redis.asyncio`), Authlib (Shopify OIDC), Shopify Admin GraphQL & Webhooks
-- **PDF & AI Parsing:** PyMuPDF (`fitz`), `fpdf2`, OpenAI SDK via OpenRouter
+- **PDF, Image & AI Parsing:** PyMuPDF (`fitz`), `fpdf2`, Pillow, OpenAI SDK via OpenRouter
 - **Frontend:** Jinja2 HTML templates, vanilla CSS/JS
 - **Package Management:** `uv`
 
@@ -37,7 +42,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 ```text
 Pattern_Generator/
 ├── alembic/
-│   ├── versions/             # Database schema migrations
+│   ├── versions/               # Database schema migrations
 │   ├── env.py
 │   ├── README
 │   └── script.py.mako
@@ -47,35 +52,42 @@ Pattern_Generator/
 │   └── routers/
 │       └── customer_patterns.py # Customer pattern & progress API endpoints
 ├── models/
-│   ├── customer.py           # ShopifyCustomer & PatternProgress ORM models
-│   └── pattern.py            # Shared catalog Pattern, Supply, Section, & Row ORM models
+│   ├── customer.py             # ShopifyCustomer, PatternProgress, & ProgressPhoto ORM models
+│   └── pattern.py              # Shared catalog Pattern, Supply, Section, & Row ORM models
 ├── routers/
-│   └── shopify_auth.py       # Shopify OIDC login/callback, Redis sessions, Admin & webhook sync
+│   ├── pattern_admin.py        # Admin pattern override & pattern profile/gallery media endpoints
+│   ├── progress_photos.py      # Progress photo upload, gallery nickname, & moderation routes
+│   └── shopify_auth.py         # Shopify OIDC login/callback, Redis sessions, Admin & webhook sync
 ├── schemas/
-│   └── pattern_ast.py        # Pydantic canonical AST & color specification models
+│   └── pattern_ast.py          # Pydantic canonical AST & color specification models
 ├── services/
-│   ├── pattern_compiler.py   # Terminology, handedness, gauge, & supply scaling engine
-│   ├── pdf_exporter.py       # Printer-friendly PDF generation for customized patterns
-│   ├── pdf_parser.py         # PyMuPDF extraction, deterministic tapestry parser, & metadata parser
-│   └── repository.py         # Async PostgreSQL persistence and AST reconstruction
+│   ├── pattern_compiler.py     # Terminology, handedness, gauge, & supply scaling engine
+│   ├── pdf_exporter.py         # Printer-friendly PDF generation for customized patterns
+│   ├── pdf_parser.py           # PyMuPDF extraction, deterministic tapestry parser, & metadata parser
+│   ├── progress_photo_storage.py # Photo EXIF sanitization, WebP encoding, & local/S3 storage
+│   └── repository.py           # Async PostgreSQL persistence and AST reconstruction
 ├── src/
 │   └── pattern_generator/
-│       └── __init__.py       # Package metadata
+│       └── __init__.py         # Package metadata
 ├── static/
 │   ├── css/
-│   │   └── pattern_view.css  # Styles for pattern customizer, palette editor, chart preview, & tracker
+│   │   └── pattern_view.css    # Styles for pattern customizer, palette editor, chart preview, & tracker
 │   └── js/
-│       ├── pattern_chart.js    # Interactive HTML5 canvas tapestry chart renderer & row jump
-│       ├── pattern_filters.js  # Per-section jump-to-row, text/color filter, & hide-completed controls
-│       ├── pattern_palette.js  # Live yarn shade picker, contrast calculation, & palette persistence
-│       └── pattern_progress.js # Row/stitch progress tracking, overall progress bar, & JSON export/import
+│       ├── pattern_admin_edit.js # Admin modal editor for pattern overrides
+│       ├── pattern_chart.js      # Interactive HTML5 canvas tapestry chart renderer & row jump
+│       ├── pattern_filters.js    # Per-section jump-to-row, text/color filter, & hide-completed controls
+│       ├── pattern_palette.js    # Live yarn shade picker, contrast calculation, & palette persistence
+│       ├── pattern_photos.js     # Progress photo upload, visibility toggle, & deletion UI
+│       └── pattern_progress.js   # Row/stitch progress tracking, overall progress bar, & JSON export/import
 ├── templates/
-│   ├── index.html            # Pattern catalog, search/sort toolbar, progress badges, & Admin PDF upload UI
-│   └── pattern_view.html     # Interactive customized pattern & row tracker view
-├── alembic.ini               # Alembic migration configuration
-├── database.py               # Async SQLAlchemy engine & session setup
-├── main.py                   # FastAPI routes, static mount, and server entrypoint
-├── pyproject.toml            # Project configuration and dependencies managed by uv
-├── README.md                 # Project documentation
-├── requirements.txt          # Pinned Python dependencies
-└── uv.lock                   # Locked dependency graph
+│   ├── admin_photo_moderation.html # Admin pending queue & upload audit UI
+│   ├── community_photos.html   # Member community photo gallery & nickname attribution settings
+│   ├── index.html              # Pattern catalog, search/sort toolbar, progress badges, & Admin PDF upload UI
+│   └── pattern_view.html       # Interactive customized pattern, photos, & row tracker view
+├── alembic.ini                 # Alembic migration configuration
+├── database.py                 # Async SQLAlchemy engine & session setup
+├── main.py                     # FastAPI routes, static mount, and server entrypoint
+├── pyproject.toml              # Project configuration and dependencies managed by uv
+├── README.md                   # Project documentation
+├── requirements.txt            # Pinned Python dependencies
+└── uv.lock                     # Locked dependency graph

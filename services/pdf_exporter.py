@@ -1,5 +1,7 @@
 import re
 from fpdf import FPDF
+from copy import deepcopy
+from typing import Any
 
 
 def _hex_to_rgb(hex_str: str | None, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -172,3 +174,133 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
             pdf.ln(1)
 
     return bytes(pdf.output())
+
+
+def _set_attr_or_key(obj: Any, attr: str, value: Any) -> None:
+    if isinstance(obj, dict):
+        obj[attr] = value
+    elif hasattr(obj, attr):
+        setattr(obj, attr, value)
+
+
+def _get_attr_or_key(obj: Any, attr: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(attr, default)
+    return getattr(obj, attr, default)
+
+
+def apply_admin_overrides_to_compiled(compiled: Any, db_pattern: Any) -> Any:
+    """
+    Overlay Pattern.admin_overrides (and effective_* properties) onto a compiled
+    pattern object so printable PDF exports match the live customized pattern view.
+    """
+    target = deepcopy(compiled)
+    overrides: dict[str, Any] = dict(getattr(db_pattern, "admin_overrides", None) or {})
+
+    # 1. Title, designer, and pattern note
+    effective_title = getattr(db_pattern, "effective_title", None)
+    if effective_title:
+        _set_attr_or_key(target, "title", effective_title)
+
+    if "designer" in overrides:
+        _set_attr_or_key(target, "designer", overrides["designer"])
+    elif getattr(db_pattern, "effective_designer", None):
+        _set_attr_or_key(target, "designer", db_pattern.effective_designer)
+
+    if "pattern_note" in overrides:
+        _set_attr_or_key(target, "pattern_note", overrides["pattern_note"])
+    elif getattr(db_pattern, "effective_pattern_note", None):
+        _set_attr_or_key(target, "pattern_note", db_pattern.effective_pattern_note)
+
+    # 2. Colors (merge overridden label/hex fields onto existing compiled color entries)
+    color_labels_override = overrides.get("color_labels") or {}
+    effective_colors = getattr(db_pattern, "effective_colors", None) or []
+    effective_by_name: dict[str, dict[str, Any]] = {}
+    for c in effective_colors:
+        name = (c.get("name") or "").strip().lower()
+        if name:
+            effective_by_name[name] = c
+
+    compiled_colors = _get_attr_or_key(target, "colors")
+    if isinstance(compiled_colors, list):
+        for c in compiled_colors:
+            orig_name = (_get_attr_or_key(c, "name") or "").strip()
+            key = orig_name.lower()
+            eff = effective_by_name.get(key)
+            if eff:
+                label_val = eff.get("label")
+                if label_val:
+                    if isinstance(c, dict):
+                        c["label"] = label_val
+                        c["display_name"] = label_val
+                    else:
+                        if hasattr(c, "label"):
+                            setattr(c, "label", label_val)
+                        if hasattr(c, "display_name"):
+                            setattr(c, "display_name", label_val)
+                if eff.get("bg_hex") and hasattr(c, "bg_hex"):
+                    setattr(c, "bg_hex", eff["bg_hex"])
+                if eff.get("text_hex") and hasattr(c, "text_hex"):
+                    setattr(c, "text_hex", eff["text_hex"])
+
+            # Also support direct string label overrides keyed by original color name
+            raw_lbl = color_labels_override.get(orig_name) or color_labels_override.get(key)
+            if isinstance(raw_lbl, str) and raw_lbl.strip():
+                if isinstance(c, dict):
+                    c["label"] = raw_lbl.strip()
+                    c["display_name"] = raw_lbl.strip()
+                else:
+                    if hasattr(c, "label"):
+                        setattr(c, "label", raw_lbl.strip())
+                    if hasattr(c, "display_name"):
+                        setattr(c, "display_name", raw_lbl.strip())
+
+    # 3. Supplies (if admin overrode supplies, map to compiled supply shape while preserving scaled_quantity)
+    if "supplies" in overrides and isinstance(overrides["supplies"], list):
+        existing_supplies = _get_attr_or_key(target, "supplies") or []
+        sample_supply = existing_supplies[0] if existing_supplies else None
+        is_dataclass_or_obj = sample_supply is not None and not isinstance(sample_supply, dict)
+        supply_cls = type(sample_supply) if is_dataclass_or_obj else None
+
+        rebuilt_supplies = []
+        for idx, item in enumerate(overrides["supplies"]):
+            # Keep scaled_quantity if present on matching item or fallback to admin quantity
+            matched_scaled_qty = None
+            if idx < len(existing_supplies):
+                matched_scaled_qty = _get_attr_or_key(existing_supplies[idx], "scaled_quantity")
+            qty_val = item.get("quantity")
+            scaled_qty = matched_scaled_qty if matched_scaled_qty is not None else qty_val
+
+            payload = {
+                "id": item.get("id") or f"override-{idx}",
+                "item_type": item.get("item_type") or "yarn",
+                "name": item.get("name") or "",
+                "color_code": item.get("color_code"),
+                "pill_color": item.get("pill_color"),
+                "yarn_weight": item.get("yarn_weight"),
+                "quantity": qty_val,
+                "scaled_quantity": scaled_qty,
+                "unit": item.get("unit"),
+            }
+
+            if supply_cls is not None:
+                try:
+                    # Filter kwargs to fields accepted by the compiled supply model/dataclass
+                    valid_fields = getattr(supply_cls, "__dataclass_fields__", None)
+                    if valid_fields:
+                        filtered = {k: v for k, v in payload.items() if k in valid_fields}
+                        rebuilt_supplies.append(supply_cls(**filtered))
+                    else:
+                        obj = supply_cls()
+                        for k, v in payload.items():
+                            if hasattr(obj, k):
+                                setattr(obj, k, v)
+                        rebuilt_supplies.append(obj)
+                except TypeError:
+                    rebuilt_supplies.append(payload)
+            else:
+                rebuilt_supplies.append(payload)
+
+        _set_attr_or_key(target, "supplies", rebuilt_supplies)
+
+    return target

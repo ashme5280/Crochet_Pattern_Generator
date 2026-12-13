@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import openai
 import pymupdf
@@ -69,6 +70,7 @@ RULES:
    - For notions (scissors, tapestry needle, measuring tape): Set `quantity` to null and `unit` to null.
 4. OPTIONAL COLOR CUSTOMIZATION: If a `TARGET PALETTE` is provided by the user, set `display_name`, `bg_hex`, `text_hex`, and `yarn_code` to match the requested palette while keeping `name` aligned with the original row labels."""
 
+
 class _PatternMetadataOnly(BaseModel):
     """Lightweight schema used when tapestry rows are parsed deterministically in Python."""
     title: str
@@ -110,18 +112,35 @@ _COMMON_YARN_HEX: dict[str, tuple[str, str]] = {
     "teal": ("#0d9488", "#ffffff"),
     "antiqueteal": ("#0f766e", "#ffffff"),
     "blue": ("#3b82f6", "#ffffff"),
+    "spa": ("#67e8f9", "#111827"),
     "lt blue": ("#93c5fd", "#111827"),
     "navy": ("#1e3a8a", "#ffffff"),
     "red": ("#ef4444", "#ffffff"),
     "orange": ("#fb923c", "#111827"),
+    "toasted almond": ("#d97706", "#ffffff"),
     "purple": ("#a855f7", "#ffffff"),
     "pink": ("#f472b6", "#111827"),
+    "lt gray": ("#d1d5db", "#111827"),
+    "light gray": ("#d1d5db", "#111827"),
+    "grey beard": ("#d1d5db", "#111827"),
+    "dk gray": ("#4b5563", "#ffffff"),
+    "dark gray": ("#4b5563", "#ffffff"),
+    "graphite": ("#4b5563", "#ffffff"),
     "gray": ("#9ca3af", "#111827"),
     "grey": ("#9ca3af", "#111827"),
     "brown": ("#92400e", "#ffffff"),
+    "cinnamon": ("#9a3412", "#ffffff"),
     "tan": ("#d6d3d1", "#111827"),
+    "light taupe": ("#c4b5a5", "#111827"),
+    "linen": ("#f5f5dc", "#111827"),
+    "antique white": ("#faf5eb", "#111827"),
     "cream": ("#fef3c7", "#111827"),
 }
+
+_COLOR_TYPO_MAP: dict[str, str] = {
+    "back": "Black",
+}
+
 
 def _extract_unique_row_colors(sections: list[SectionAST]) -> list[str]:
     seen: list[str] = []
@@ -154,24 +173,13 @@ def _ensure_tapestry_defaults_and_colors(
             if c.display_name:
                 existing_by_name[c.display_name.lower()] = c
 
-    # Collect every unique color label used in the parsed rows
-    seen_colors: list[str] = []
-    seen_lower: set[str] = set()
-    for sec in sections:
-        for row in sec.rows:
-            for tok in row.tokens:
-                seq = tok.sequence if isinstance(tok, RepeatToken) else [tok]
-                for st in seq:
-                    if st.color and st.color.lower() not in seen_lower:
-                        seen_lower.add(st.color.lower())
-                        seen_colors.append(st.color)
+    seen_colors = _extract_unique_row_colors(sections)
 
     final_colors: list[ColorSpec] = list(meta.colors)
     for raw_name in seen_colors:
         key = raw_name.lower()
         if key in existing_by_name:
             continue
-        # Match exact or partial common yarn shade
         bg_hex, text_hex = _COMMON_YARN_HEX.get(key, ("#e5e7eb", "#111827"))
         if bg_hex == "#e5e7eb":
             for shade_key, pair in _COMMON_YARN_HEX.items():
@@ -188,23 +196,70 @@ def _ensure_tapestry_defaults_and_colors(
 
     return default_st, note, final_colors
 
+
+# --- Tapestry Regexes & Line Cleaners ---
+
 # Matches row headers like: "Row 1:", "← Row 2:", "-> Row 103:"
 _TAPESTRY_ROW_HEADER_RE = re.compile(
     r"(?:^|\n)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
     re.IGNORECASE,
 )
 
-# Matches either "[1 Lt Green, 2 Neon] 2 times" (or "x 2") OR a single color run "18 Yellow"
-_TAPESTRY_TOKEN_RE = re.compile(
-    r"\[\s*([^\]]+?)\s*\]\s*(?:(\d+)\s*times?|x\s*(\d+))|(\d+)\s+([A-Za-z][A-Za-z0-9\s\-]*?)(?=\s*(?:,|$|\(|\[))",
+# Matches bracketed repeat groups: "[1 Lt Green, 2 Neon] 2 times" or "[1 Lt Green, 2 Neon] x 2"
+_REPEAT_BLOCK_RE = re.compile(
+    r"\[\s*(?P<inner>[^\]]+?)\s*\]\s*(?:(?P<times_a>\d+)\s*times?|(?:x|×|\*)\s*(?P<times_b>\d+))",
     re.IGNORECASE,
 )
 
-# Matches foundation row line like: "330 Foundation Stitch in Keylime/Lt Green"
-_FOUNDATION_RE = re.compile(
-    r"(\d+)\s+Foundation\s+Stitch(?:es)?(?:\s+in\s+([^\n]+))?",
+# Matches optional count + optional stitch + color name (with optional space and trailing punctuation)
+_SINGLE_COLOR_RUN_RE = re.compile(
+    r"^(?:(?P<count>\d+)\s*)?(?:(?P<stitch>sc|hdc|dc|tr|sl\s*st)\s+)?(?P<color>[A-Za-z][A-Za-z0-9\s\-/]*?)[.;]*$",
     re.IGNORECASE,
 )
+
+# Matches foundation lines like:
+# "330 stitches Foundation Row in Black", "325 Foundation Chain", "MAKE 325 FOUNDATION STITCHES"
+_FOUNDATION_RE = re.compile(
+    r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^\n,.]+))?",
+    re.IGNORECASE,
+)
+
+# Matches overall dimensions like "325 sts x 120 rows" if no foundation line is present
+_GRID_DIMENSIONS_RE = re.compile(
+    r"(\d+)\s*sts\s*(?:x|×)\s*(\d+)\s*rows",
+    re.IGNORECASE,
+)
+
+# Matches empty fill-in lines like "Black =" or "Dark Gray =   " on blank customizer pages
+_EMPTY_FILLIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9\s/-]{1,30}=\s*$")
+
+# Strip repeating section/page headers, page numbers, checkboxes, and empty form lines
+_NOISE_LINE_RE = re.compile(
+    r"^(?:[☐☑✓\s]+|ashme|5280|52\.80|Skulls\s*&\s*Snake|Page|of)$",
+    re.IGNORECASE,
+)
+
+_PAGE_FOOTER_RE = re.compile(
+    r"(?:^|\s+)Page\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_pdf_noise_and_empty_forms(text: str) -> str:
+    """Remove page markers, checkbox glyphs, watermark fragments, and blank 'Color =' form lines."""
+    cleaned_lines: list[str] = []
+    for raw_line in text.splitlines():
+        line = _PAGE_FOOTER_RE.sub("", raw_line).strip()
+        if not line:
+            continue
+        if re.match(r"^---\s*PAGE\s+\d+\s*---$", line, re.IGNORECASE):
+            continue
+        if _NOISE_LINE_RE.match(line):
+            continue
+        if _EMPTY_FILLIN_RE.match(line):
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)
 
 
 def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
@@ -221,8 +276,8 @@ def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
         page_height = page_rect.height
         midpoint_x = page_width / 2.0
 
-        top_margin = page_height * 0.05
-        bottom_margin = page_height * 0.95
+        top_margin = page_height * 0.025
+        bottom_margin = page_height * 0.975
 
         raw_blocks = page.get_text("blocks")
         text_blocks = []
@@ -260,82 +315,186 @@ def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
 
 
 def _is_tapestry_color_pattern(cleaned_text: str) -> bool:
-    """Detect whether the pattern contains color-count tapestry rows like 'Row 1: 18 Yellow, 13 Lt Green'."""
+    """Detect whether the pattern contains color-count tapestry rows (numbered or bare single-stitch colors)."""
     matches = list(_TAPESTRY_ROW_HEADER_RE.finditer(cleaned_text))
     if len(matches) < 3:
         return False
 
     first = matches[0]
     second = matches[1]
-    sample_body = cleaned_text[first.end() : second.start()]
-    color_runs = _TAPESTRY_TOKEN_RE.findall(sample_body)
-    return len(color_runs) >= 2
+    sample_body = _strip_pdf_noise_and_empty_forms(cleaned_text[first.end() : second.start()])
+    parts = [p.strip() for p in sample_body.split(",") if p.strip()]
+    valid_runs = sum(1 for p in parts if _SINGLE_COLOR_RUN_RE.match(p))
+    return valid_runs >= 2
 
 
-def _parse_single_color_run(count_str: str, raw_color: str, loop: LoopType) -> StitchToken:
+def _parse_single_color_run(
+    count_str: str | None,
+    raw_color: str,
+    loop: LoopType,
+    stitch_code: CanonicalStitchCode = CanonicalStitchCode.SC,
+) -> StitchToken:
     color_clean = " ".join(raw_color.split()).strip(" .;")
+    color_clean = _COLOR_TYPO_MAP.get(color_clean.lower(), color_clean)
+    count = int(count_str) if count_str else 1
     return StitchToken(
-        code=CanonicalStitchCode.SC,
-        count=int(count_str),
+        code=stitch_code,
+        count=count,
         loop=loop,
         color=color_clean,
     )
 
 
-def _parse_tapestry_row_body(body_text: str, loop: LoopType = LoopType.BLO) -> tuple[list[InstructionToken], int | None]:
-    """Convert a cleaned tapestry row string into StitchToken and RepeatToken objects."""
-    body_text = re.split(r"\n\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
+def _parse_tapestry_row_body(
+    body_text: str,
+    loop: LoopType = LoopType.BLO,
+    row_num: int | None = None,
+    expected_row_stitches: int | None = None,
+) -> tuple[list[InstructionToken], int | None]:
+    """
+    Convert a multi-page merged tapestry row string into StitchToken and RepeatToken objects.
+    Handles both explicit counts ('11 Dark Gray') and bare single-stitch runs ('Dark Gray', 'Blue').
+    """
+    # Strip trailing "Total: 6847 Dark Gray, ..." footer if present on the final row
+    body_text = re.split(r"(?:^|\n)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
+    body_text = _strip_pdf_noise_and_empty_forms(body_text)
 
-    expected_count: int | None = None
+    # Remove multi-line or inline page footers ("Page 6 of 21", "Page\nof\n6\n21") anywhere in the text
+    body_text = re.sub(
+        r"\bPage\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)\b",
+        " ",
+        body_text,
+        flags=re.IGNORECASE,
+    )
+
+    explicit_count: int | None = None
     count_match = re.search(r"\((\d+)\s*(?:stitches|sts)?\s*\)\s*$", body_text.strip(), re.IGNORECASE)
     if count_match:
-        expected_count = int(count_match.group(1))
+        explicit_count = int(count_match.group(1))
         body_text = body_text[: count_match.start()]
 
-    normalized = " ".join(body_text.split())
-    tokens: list[InstructionToken] = []
+    # Join lines across wraps & page breaks so wrapped names like "1\nWhite" become "1 White"
+    normalized = re.sub(r"\s+", " ", body_text).replace(" ,", ",").strip()
 
-    for match in _TAPESTRY_TOKEN_RE.finditer(normalized):
-        repeat_inner, times_a, times_b, single_count, single_color = match.groups()
-        if repeat_inner is not None:
-            repeat_times = int(times_a or times_b)
-            inner_tokens: list[StitchToken] = []
-            for part in repeat_inner.split(","):
-                part = part.strip()
-                m = re.match(r"^(\d+)\s+(.+)$", part)
-                if m:
-                    inner_tokens.append(_parse_single_color_run(m.group(1), m.group(2), loop))
+    # Expand bracketed repeat groups into flat segments or RepeatTokens
+    tokens: list[InstructionToken] = []
+    pos = 0
+    segments: list[tuple[bool, Any]] = []
+
+    for rep_match in _REPEAT_BLOCK_RE.finditer(normalized):
+        before = normalized[pos : rep_match.start()]
+        if before.strip():
+            segments.append((False, before))
+        repeat_times = int(rep_match.group("times_a") or rep_match.group("times_b"))
+        segments.append((True, (repeat_times, rep_match.group("inner"))))
+        pos = rep_match.end()
+
+    tail = normalized[pos:]
+    if tail.strip():
+        segments.append((False, tail))
+
+
+    def _parse_comma_runs(chunk: str, is_final_chunk: bool = False) -> list[StitchToken]:
+        out: list[StitchToken] = []
+        # Split if a period separates two rows where a Row header was omitted (e.g. "123 Black. Brown")
+        chunk = re.sub(r"\.\s+(?=(?:\d+\s*)?[A-Za-z])", ", __ROW_BREAK__ ", chunk)
+        parts = [p.strip() for p in chunk.split(",") if p.strip()]
+        for i, part in enumerate(parts):
+            if part.startswith("__ROW_BREAK__"):
+                part = part.replace("__ROW_BREAK__", "", 1).strip()
+            m = _SINGLE_COLOR_RUN_RE.match(part)
+            if not m:
+                # Handle typo where the final token of a row is a bare count (e.g. "... 1 Orange, 1")
+                if is_final_chunk and i == len(parts) - 1 and re.fullmatch(r"\d+[.;]*", part):
+                    count_val = int(re.sub(r"\D", "", part))
+                    target_for_row = explicit_count or expected_row_stitches
+                    if target_for_row is not None:
+                        so_far = sum(
+                            (t.times * sum(s.count for s in t.sequence))
+                            if isinstance(t, RepeatToken)
+                            else t.count
+                            for t in (tokens + out)
+                        )
+                        if target_for_row - so_far > 0:
+                            count_val = target_for_row - so_far
+                    border_color = next(
+                        (
+                            t.color
+                            for t in (tokens + out)
+                            if isinstance(t, StitchToken) and t.color
+                        ),
+                        "Black",
+                    )
+                    out.append(
+                        StitchToken(
+                            code=CanonicalStitchCode.SC,
+                            count=count_val,
+                            loop=loop,
+                            color=border_color,
+                        )
+                    )
+                    continue
+                raise ValueError(
+                    f"Row {row_num or '?'}: could not parse tapestry token {part!r} in context {normalized!r}"
+                )
+            out.append(_parse_single_color_run(m.group("count"), m.group("color"), loop))
+        return out
+
+    for idx, (is_repeat, payload) in enumerate(segments):
+        is_last_segment = idx == len(segments) - 1
+        if is_repeat:
+            repeat_times, inner_str = payload
+            inner_tokens = _parse_comma_runs(inner_str, is_final_chunk=False)
             if inner_tokens:
                 tokens.append(RepeatToken(times=repeat_times, sequence=inner_tokens))
-        elif single_count and single_color:
-            tokens.append(_parse_single_color_run(single_count, single_color, loop))
+        else:
+            tokens.extend(_parse_comma_runs(payload, is_final_chunk=is_last_segment))
 
-    return tokens, expected_count
+    # Verify total stitch math for this row
+    target_total = explicit_count or expected_row_stitches
+    parsed_total = sum(
+        (tok.times * sum(s.count for s in tok.sequence))
+        if isinstance(tok, RepeatToken)
+        else tok.count
+        for tok in tokens
+    )
+    if target_total is not None and parsed_total != target_total:
+        raise ValueError(
+            f"Row {row_num or '?'} stitch count mismatch: parsed {parsed_total} sts, expected {target_total} sts."
+        )
+
+    return tokens, explicit_count
 
 
 def _parse_tapestry_sections(cleaned_text: str) -> tuple[str, list[SectionAST]]:
     """
-    Deterministically parses all tapestry rows in Python for $0.00.
-    Returns (intro_text_for_metadata_llm, parsed_sections).
+    Deterministically parses all tapestry rows in Python for $0.00, merging rows split
+    across page breaks and validating per-row stitch totals.
+    Returns (cleaned_intro_text_for_metadata_llm, parsed_sections).
     """
     row_matches = list(_TAPESTRY_ROW_HEADER_RE.finditer(cleaned_text))
     first_row_idx = row_matches[0].start()
-    intro_text = cleaned_text[:first_row_idx]
+    raw_intro_text = cleaned_text[:first_row_idx]
+    clean_intro_text = _strip_pdf_noise_and_empty_forms(raw_intro_text)
 
     loop_mode = (
         LoopType.BLO
-        if re.search(r"back\s+loop\s+only|\bBLO\b", intro_text, re.IGNORECASE)
+        if re.search(r"back\s+loop\s+only|\bBLO\b", clean_intro_text, re.IGNORECASE)
         else LoopType.BOTH
     )
 
     rows: list[RowAST] = []
 
-    foundation_match = _FOUNDATION_RE.search(intro_text)
+    foundation_match = _FOUNDATION_RE.search(clean_intro_text)
+    grid_match = _GRID_DIMENSIONS_RE.search(clean_intro_text)
     has_foundation = False
+    inferred_row_total: int | None = None
+
     if foundation_match:
         has_foundation = True
         f_count = int(foundation_match.group(1))
         f_color = foundation_match.group(2).strip() if foundation_match.group(2) else None
+        inferred_row_total = f_count
         rows.append(
             RowAST(
                 row_number=1,
@@ -352,40 +511,56 @@ def _parse_tapestry_sections(cleaned_text: str) -> tuple[str, list[SectionAST]]:
                 directional_side="RS",
             )
         )
+    elif grid_match:
+        inferred_row_total = int(grid_match.group(1))
 
-    inferred_row_total: int | None = rows[0].expected_stitch_count if has_foundation else None
-
+    next_db_row_num = 2 if has_foundation else 1
     for idx, match in enumerate(row_matches):
         orig_row_num = int(match.group(1))
         body_start = match.end()
         body_end = row_matches[idx + 1].start() if idx + 1 < len(row_matches) else len(cleaned_text)
-        raw_body = cleaned_text[body_start:body_end]
+        raw_body = _strip_pdf_noise_and_empty_forms(cleaned_text[body_start:body_end])
 
-        clean_body = re.sub(r"---\s*PAGE\s+\d+\s*---", " ", raw_body)
-        clean_body = re.sub(r"\bPage\s+\d+\s+of\s+\d+\b", " ", clean_body, flags=re.IGNORECASE)
+        # Split if the PDF omitted a "Row X:" label after a row-ending period (e.g. "123 Black.\nBrown, ...")
+        sub_bodies = [
+            b.strip()
+            for b in re.split(r"\.\s+(?=(?:\d+\s*)?[A-Za-z][A-Za-z0-9\s\-/]*,)", raw_body)
+            if b.strip()
+        ] or [raw_body]
 
-        tokens, explicit_count = _parse_tapestry_row_body(clean_body, loop=loop_mode)
-        if explicit_count is not None:
-            inferred_row_total = explicit_count
-
-        db_row_num = orig_row_num + (1 if has_foundation else 0)
-        rows.append(
-            RowAST(
-                row_number=db_row_num,
-                row_label=f"Row {orig_row_num}",
-                tokens=tokens,
-                expected_stitch_count=explicit_count or inferred_row_total,
-                directional_side="RS",
+        for sub_idx, sub_body in enumerate(sub_bodies):
+            display_row_num = orig_row_num + sub_idx
+            tokens, explicit_count = _parse_tapestry_row_body(
+                sub_body,
+                loop=loop_mode,
+                row_num=display_row_num,
+                expected_row_stitches=inferred_row_total,
             )
-        )
+            if explicit_count is not None:
+                inferred_row_total = explicit_count
+
+            rows.append(
+                RowAST(
+                    row_number=next_db_row_num,
+                    row_label=f"Row {display_row_num}",
+                    tokens=tokens,
+                    expected_stitch_count=explicit_count or inferred_row_total,
+                    directional_side="RS",
+                )
+            )
+            next_db_row_num += 1
 
     section = SectionAST(
         name="Graphgan Panel",
-        construction_type=ConstructionType.TAPESTRY_BLO if loop_mode == LoopType.BLO else ConstructionType.TURNED_ROWS,
+        construction_type=(
+            ConstructionType.TAPESTRY_BLO
+            if loop_mode == LoopType.BLO
+            else ConstructionType.TURNED_ROWS
+        ),
         make_quantity=1,
         rows=rows,
     )
-    return intro_text, [section]
+    return clean_intro_text, [section]
 
 
 def _apply_palette_display_names(sections: list[SectionAST], colors: list[ColorSpec]) -> None:

@@ -1,17 +1,18 @@
 import os
+import uuid
 from datetime import datetime, timezone
+from typing import Any, Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
-from app.db import get_db
-from app.models.customer_pattern import (
-    PatternProgressRecord,
-    PatternRecord,
-    ShopifyCustomer,
-)
+from database import get_db
+from models.customer import PatternProgress, ShopifyCustomer
+from models.pattern import Pattern
 
 router = APIRouter()
 
@@ -25,6 +26,7 @@ signer = URLSafeTimedSerializer(SECRET_KEY, salt="shopify-pattern-session")
 
 class ShopifyLoginCallbackPayload(BaseModel):
     """Populated after server-side Shopify Customer Account OAuth code exchange."""
+
     shopify_customer_gid: str = Field(..., min_length=5, max_length=128)
     email: str | None = None
     display_name: str | None = None
@@ -33,8 +35,30 @@ class ShopifyLoginCallbackPayload(BaseModel):
 class ProgressSyncPayload(BaseModel):
     completed_rows: dict[str, bool] = Field(default_factory=dict)
     row_stitches_done: dict[str, int] = Field(default_factory=dict)
-    custom_palette: dict = Field(default_factory=dict)
-    ui_state: dict = Field(default_factory=dict)
+    custom_palette: dict[str, Any] = Field(default_factory=dict)
+    ui_state: dict[str, Any] = Field(default_factory=dict)
+
+
+class SupplyOverrideItem(BaseModel):
+    id: str | None = None
+    item_type: Literal["yarn", "hook", "notion"] = "yarn"
+    name: str = Field(..., min_length=1, max_length=255)
+    color_code: str | None = Field(default=None, max_length=64)
+    pill_color: str | None = Field(default=None, max_length=64)
+    yarn_weight: str | None = Field(default=None, max_length=64)
+    quantity: float | None = None
+    unit: str | None = Field(default=None, max_length=32)
+
+
+class PatternAdminOverrideRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    designer: str | None = Field(default=None, max_length=255)
+    pattern_note: str | None = None
+    color_labels: dict[str, str | dict[str, Any]] | None = None
+    supplies: list[SupplyOverrideItem] | None = None
+    clear_keys: list[
+        Literal["title", "designer", "pattern_note", "color_labels", "supplies"]
+    ] = Field(default_factory=list)
 
 
 def set_customer_session_cookie(response: Response, customer_id: int) -> None:
@@ -61,7 +85,10 @@ def get_current_customer(
     try:
         data = signer.loads(token, max_age=SESSION_MAX_AGE_SECONDS)
     except (SignatureExpired, BadSignature):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session",
+        )
 
     customer_id = data.get("cid")
     if not isinstance(customer_id, int):
@@ -74,19 +101,35 @@ def get_current_customer(
     return customer
 
 
-def get_owned_pattern_or_404(
-    pattern_id: str,
+def require_admin(
+    customer: ShopifyCustomer = Depends(get_current_customer),
+) -> ShopifyCustomer:
+    if not customer or not getattr(customer, "is_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return customer
+
+
+def get_catalog_pattern_or_404(
+    pattern_id: uuid.UUID,
     customer: ShopifyCustomer,
     db: Session,
-) -> PatternRecord:
-    stmt = select(PatternRecord).where(
-        PatternRecord.id == pattern_id,
-        PatternRecord.owner_customer_id == customer.id,
+) -> Pattern:
+    stmt = (
+        select(Pattern)
+        .options(selectinload(Pattern.supplies))
+        .where(Pattern.id == pattern_id)
     )
     pattern = db.scalar(stmt)
     if not pattern:
-        # 404 avoids leaking whether a pattern_id exists under another account
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found")
+
+    is_admin = bool(getattr(customer, "is_admin", False))
+    if not pattern.is_published and not is_admin:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found")
+
     return pattern
 
 
@@ -130,6 +173,7 @@ def complete_shopify_login(
         "authenticated": True,
         "customer_id": customer.id,
         "display_name": customer.display_name,
+        "is_admin": bool(getattr(customer, "is_admin", False)),
     }
 
 
@@ -144,20 +188,21 @@ def list_my_patterns(
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ):
-    stmt = (
-        select(PatternRecord)
-        .where(PatternRecord.owner_customer_id == customer.id)
-        .order_by(PatternRecord.updated_at.desc())
-    )
+    is_admin = bool(getattr(customer, "is_admin", False))
+    stmt = select(Pattern).order_by(Pattern.created_at.desc())
+    if not is_admin:
+        stmt = stmt.where(Pattern.is_published.is_(True))
+
     patterns = db.scalars(stmt).all()
     return {
         "customer_id": customer.id,
         "patterns": [
             {
-                "id": p.id,
-                "title": p.title,
-                "source_filename": p.source_filename,
-                "updated_at": p.updated_at.isoformat(),
+                "id": str(p.id),
+                "title": p.effective_title,
+                "designer": p.effective_designer,
+                "source_pdf_filename": p.source_pdf_filename,
+                "created_at": p.created_at.isoformat(),
             }
             for p in patterns
         ],
@@ -166,20 +211,20 @@ def list_my_patterns(
 
 @router.get("/api/patterns/{pattern_id}/progress")
 def get_pattern_progress(
-    pattern_id: str,
+    pattern_id: uuid.UUID,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ):
-    get_owned_pattern_or_404(pattern_id, customer, db)
+    get_catalog_pattern_or_404(pattern_id, customer, db)
 
-    stmt = select(PatternProgressRecord).where(
-        PatternProgressRecord.pattern_id == pattern_id,
-        PatternProgressRecord.customer_id == customer.id,
+    stmt = select(PatternProgress).where(
+        PatternProgress.pattern_id == pattern_id,
+        PatternProgress.customer_id == customer.id,
     )
     record = db.scalar(stmt)
     if not record:
         return {
-            "pattern_id": pattern_id,
+            "pattern_id": str(pattern_id),
             "completed_rows": {},
             "row_stitches_done": {},
             "custom_palette": {},
@@ -187,7 +232,7 @@ def get_pattern_progress(
         }
 
     return {
-        "pattern_id": pattern_id,
+        "pattern_id": str(pattern_id),
         "completed_rows": record.completed_rows,
         "row_stitches_done": record.row_stitches_done,
         "custom_palette": record.custom_palette,
@@ -198,22 +243,22 @@ def get_pattern_progress(
 
 @router.put("/api/patterns/{pattern_id}/progress")
 def upsert_pattern_progress(
-    pattern_id: str,
+    pattern_id: uuid.UUID,
     payload: ProgressSyncPayload,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ):
-    get_owned_pattern_or_404(pattern_id, customer, db)
+    get_catalog_pattern_or_404(pattern_id, customer, db)
 
-    stmt = select(PatternProgressRecord).where(
-        PatternProgressRecord.pattern_id == pattern_id,
-        PatternProgressRecord.customer_id == customer.id,
+    stmt = select(PatternProgress).where(
+        PatternProgress.pattern_id == pattern_id,
+        PatternProgress.customer_id == customer.id,
     )
     record = db.scalar(stmt)
     now = datetime.now(timezone.utc)
 
     if record is None:
-        record = PatternProgressRecord(
+        record = PatternProgress(
             pattern_id=pattern_id,
             customer_id=customer.id,
             completed_rows=payload.completed_rows,
@@ -235,6 +280,81 @@ def upsert_pattern_progress(
 
     return {
         "status": "saved",
-        "pattern_id": pattern_id,
+        "pattern_id": str(pattern_id),
         "updated_at": record.updated_at.isoformat(),
+    }
+
+
+@router.patch("/api/admin/patterns/{pattern_id}/overrides")
+def update_pattern_admin_overrides(
+    pattern_id: uuid.UUID,
+    payload: PatternAdminOverrideRequest,
+    db: Session = Depends(get_db),
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+):
+    stmt = (
+        select(Pattern)
+        .options(selectinload(Pattern.supplies))
+        .where(Pattern.id == pattern_id)
+    )
+    pattern = db.scalar(stmt)
+    if not pattern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found")
+
+    overrides: dict[str, Any] = dict(pattern.admin_overrides or {})
+
+    for key in payload.clear_keys:
+        overrides.pop(key, None)
+
+    if payload.title is not None:
+        overrides["title"] = payload.title.strip()
+    if payload.designer is not None:
+        cleaned = payload.designer.strip()
+        overrides["designer"] = cleaned or None
+    if payload.pattern_note is not None:
+        overrides["pattern_note"] = payload.pattern_note
+
+    if payload.color_labels is not None:
+        existing_labels: dict[str, Any] = dict(overrides.get("color_labels") or {})
+        for orig_name, val in payload.color_labels.items():
+            if isinstance(val, str):
+                trimmed = val.strip()
+                if trimmed:
+                    existing_labels[orig_name] = trimmed
+                else:
+                    existing_labels.pop(orig_name, None)
+            elif isinstance(val, dict):
+                existing_labels[orig_name] = {
+                    **(
+                        existing_labels.get(orig_name)
+                        if isinstance(existing_labels.get(orig_name), dict)
+                        else {}
+                    ),
+                    **val,
+                }
+        if existing_labels:
+            overrides["color_labels"] = existing_labels
+        else:
+            overrides.pop("color_labels", None)
+
+    if payload.supplies is not None:
+        overrides["supplies"] = [item.model_dump() for item in payload.supplies]
+
+    pattern.admin_overrides = overrides
+    pattern.updated_by_admin_id = admin_customer.id
+    flag_modified(pattern, "admin_overrides")
+
+    db.add(pattern)
+    db.commit()
+    db.refresh(pattern)
+
+    return {
+        "pattern_id": str(pattern.id),
+        "title": pattern.effective_title,
+        "designer": pattern.effective_designer,
+        "pattern_note": pattern.effective_pattern_note,
+        "colors": pattern.effective_colors,
+        "supplies": pattern.effective_supplies,
+        "admin_overrides": pattern.admin_overrides,
+        "updated_by_admin_id": pattern.updated_by_admin_id,
     }

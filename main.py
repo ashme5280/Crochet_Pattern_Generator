@@ -12,13 +12,22 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import get_db
-from models.customer import PatternProgress, ShopifyCustomer
+from models.customer import (
+    ModerationStatus,
+    PatternProgress,
+    PhotoVisibility,
+    ProgressPhoto,
+    ShopifyCustomer,
+)
 from models.pattern import Pattern, build_pattern_orm
+from routers import pattern_admin, progress_photos
+from routers.pattern_admin import media_router as pattern_media_router, router as pattern_admin_router
 from routers.shopify_auth import (
     SESSION_TTL,
     can_access_pattern,
@@ -31,9 +40,13 @@ from routers.shopify_auth import (
 )
 from schemas.pattern_ast import Terminology
 from services.pattern_compiler import Handedness, RenderConfig, compile_pattern
-from services.pdf_exporter import render_customized_pattern_pdf
+from services.pdf_exporter import (
+    apply_admin_overrides_to_compiled,
+    render_customized_pattern_pdf,
+)
 from services.pdf_parser import parse_pdf_with_cache
 from services.repository import get_pattern_ast
+from services.progress_photo_storage import PhotoStorageBackend, get_photo_storage
 
 IS_PROD = os.environ.get("APP_ENV", "development").lower() == "production"
 
@@ -67,6 +80,10 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(pattern_admin_router)
+app.include_router(pattern_media_router)
+app.include_router(progress_photos.router)
+
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -120,7 +137,12 @@ async def index(
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"patterns": [], "customer": None, "is_admin": False},
+            context={
+                "patterns": [],
+                "customer": None,
+                "is_admin": False,
+                "pending_photo_count": 0,
+            },
         )
 
     admin = is_admin_customer(customer)
@@ -130,10 +152,24 @@ async def index(
 
     result = await db.execute(stmt)
     patterns = result.scalars().all()
+
+    pending_photo_count = 0
+    if admin:
+        count_stmt = select(func.count(ProgressPhoto.id)).where(
+            ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
+            ProgressPhoto.moderation_status == ModerationStatus.PENDING,
+        )
+        pending_photo_count = int((await db.execute(count_stmt)).scalar_one() or 0)
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"patterns": patterns, "customer": customer, "is_admin": admin},
+        context={
+            "patterns": patterns,
+            "customer": customer,
+            "is_admin": admin,
+            "pending_photo_count": pending_photo_count,
+        },
     )
 
 
@@ -182,9 +218,24 @@ async def view_pattern(
     user_swatch_size_inches: float = 4.0,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     """Render a catalog pattern accessible to the signed-in member (or Admin)."""
-    await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    stmt = (
+        select(Pattern)
+        .options(selectinload(Pattern.supplies))
+        .where(Pattern.id == pattern_id)
+    )
+    result = await db.execute(stmt)
+    db_pattern = result.scalar_one_or_none()
+    if db_pattern is None:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+    if not can_access_pattern(customer, db_pattern):
+        raise HTTPException(
+            status_code=403,
+            detail="An active ashme5280 membership is required to access this pattern.",
+        )
+
     pattern_ast = await get_pattern_ast(db, pattern_id)
     if pattern_ast is None:
         raise HTTPException(status_code=404, detail="Pattern not found.")
@@ -200,6 +251,18 @@ async def view_pattern(
     )
     compiled = compile_pattern(pattern_ast, config)
 
+    profile_key = getattr(db_pattern, "effective_profile_photo_key", None)
+    profile_photo_url = storage.generate_read_url(profile_key) if profile_key else None
+
+    gallery_keys = getattr(db_pattern, "effective_gallery_photo_keys", None) or []
+    pattern_gallery_photos = [
+        {
+            "storage_key": key,
+            "image_url": storage.generate_read_url(key),
+        }
+        for key in gallery_keys
+    ]
+
     return templates.TemplateResponse(
         request=request,
         name="pattern_view.html",
@@ -208,6 +271,14 @@ async def view_pattern(
             "pattern": compiled,
             "config": config,
             "customer": customer,
+            "is_admin": is_admin_customer(customer),
+            "effective_title": db_pattern.effective_title,
+            "effective_designer": db_pattern.effective_designer or "Unknown",
+            "effective_pattern_note": db_pattern.effective_pattern_note or "",
+            "effective_colors": db_pattern.effective_colors,
+            "effective_supplies": db_pattern.effective_supplies,
+            "profile_photo_url": profile_photo_url,
+            "pattern_gallery_photos": pattern_gallery_photos,
         },
     )
 
@@ -226,7 +297,21 @@ async def download_pattern_pdf(
     db: AsyncSession = Depends(get_db),
 ):
     """Export the customized pattern and scaled supplies as a printable PDF."""
-    await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    stmt = (
+        select(Pattern)
+        .options(selectinload(Pattern.supplies))
+        .where(Pattern.id == pattern_id)
+    )
+    result = await db.execute(stmt)
+    db_pattern = result.scalar_one_or_none()
+    if db_pattern is None:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+    if not can_access_pattern(customer, db_pattern):
+        raise HTTPException(
+            status_code=403,
+            detail="An active ashme5280 membership is required to access this pattern.",
+        )
+
     pattern_ast = await get_pattern_ast(db, pattern_id)
     if pattern_ast is None:
         raise HTTPException(status_code=404, detail="Pattern not found.")
@@ -241,9 +326,10 @@ async def download_pattern_pdf(
         user_swatch_size_inches=user_swatch_size_inches,
     )
     compiled = compile_pattern(pattern_ast, config)
-    pdf_bytes = render_customized_pattern_pdf(compiled, config)
+    compiled_with_overrides = apply_admin_overrides_to_compiled(compiled, db_pattern)
+    pdf_bytes = render_customized_pattern_pdf(compiled_with_overrides, config)
 
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", compiled.title).strip("_") or "pattern"
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", compiled_with_overrides.title).strip("_") or "pattern"
     filename = f"{safe_slug}_{config.terminology.value}_{config.handedness}.pdf"
 
     return Response(
@@ -251,7 +337,6 @@ async def download_pattern_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
 
 @app.post("/api/patterns/{pattern_id}/compile")
 async def api_compile_pattern(
@@ -301,6 +386,7 @@ async def get_pattern_progress(
     )
     result = await db.execute(stmt)
     record = result.scalar_one_or_none()
+    print(f"[PROGRESS GET] pattern_id={pattern_id} customer.id={customer.id!r} record_palette={getattr(record, 'custom_palette', None)!r}")
 
     if record is None:
         return ProgressResponse()
@@ -346,7 +432,7 @@ async def save_pattern_progress(
         record.row_stitches_done = payload.row_stitches_done
         record.custom_palette = payload.custom_palette
         record.ui_state = payload.ui_state
-
+    print(f"[PROGRESS PUT] pattern_id={pattern_id} customer.id={customer.id!r} custom_palette={payload.custom_palette!r}")
     await db.commit()
     await db.refresh(record)
 

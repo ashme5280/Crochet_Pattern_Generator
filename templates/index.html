@@ -97,21 +97,40 @@
       <strong>ashme5280 Pattern Customizer</strong>
     </div>
     <div class="account-controls">
-      {% if customer %}
-        <span class="meta">{{ customer.display_name or customer.email }}</span>
-        {% if is_admin %}
-          <span class="badge badge-admin">Admin</span>
-        {% elif customer.is_active_member %}
-          <span class="badge badge-member">{{ customer.membership_tier or "Active Member" }}</span>
-        {% else %}
-          <span class="badge badge-free">Free Account</span>
+        {% if customer %}
+          <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
+            <div>
+              <strong style="font-size:1.05rem;">Pattern Library</strong>
+            </div>
+
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:0.65rem;">
+              <a href="/community/photos"
+                 class="toolbar-btn secondary"
+                 style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
+                Community Gallery
+              </a>
+
+              {% if is_admin %}
+                <a href="/admin/moderation/photos"
+                   class="toolbar-btn secondary"
+                   style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
+                  <span>Admin Photo Queue</span>
+                  <span style="background:{{ '#d97706' if (pending_photo_count or 0) > 0 else '#e5e7eb' }}; color:{{ '#ffffff' if (pending_photo_count or 0) > 0 else '#374151' }}; padding:0.05rem 0.45rem; border-radius:999px; font-size:0.75rem; font-weight:700;">
+                    {{ pending_photo_count or 0 }}
+                  </span>
+                </a>
+              {% endif %}
+
+              <span style="font-size:0.85rem; color:#6b7280;">
+                {{ customer.display_name or customer.email }}
+              </span>
+
+              <form action="/auth/logout" method="post" style="margin:0;">
+                <button type="submit" class="toolbar-btn secondary">Sign Out</button>
+              </form>
+            </div>
+          </header>
         {% endif %}
-        <form action="/auth/logout" method="post" style="margin: 0;">
-          <button type="submit" class="toolbar-btn secondary">Sign Out</button>
-        </form>
-      {% else %}
-        <a href="/auth/shopify/login" class="btn-primary">Sign in with ashme5280.com</a>
-      {% endif %}
     </div>
   </header>
 
@@ -168,7 +187,7 @@
 
           <select id="library-sort"
                   class="library-sort-select"
-                  onchange="filterAndSortLibrary()">
+                  onchange="filterAndSortLibrary()">pattern-card
             <option value="default">Sort: Default Order</option>
             <option value="title-asc">Title (A → Z)</option>
             <option value="title-desc">Title (Z → A)</option>
@@ -185,28 +204,31 @@
         </div>
 
         <ul id="pattern-list" class="pattern-list">
-          {% for p in patterns %}
-            {% set can_open = customer.is_active_member or is_admin %}
-            <li class="pattern-item"
-                data-pattern-id="{{ p.id }}"
-                data-title="{{ (p.title or '')|lower }}"
-                data-designer="{{ (p.designer or '')|lower }}"
-                data-order="{{ loop.index0 }}">
+            {% for p in patterns %}
+              {% set can_open = customer.is_active_member or is_admin %}
+              {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
+              {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
+              <li class="pattern-item"
+                  data-pattern-id="{{ p.id }}"
+                  data-title="{{ (display_title or '')|lower }}"
+                  data-designer="{{ (display_designer or '')|lower }}"
+                  data-order="{{ loop.index0 }}">
               <div>
-                {% if can_open %}
-                  <a href="/patterns/{{ p.id }}" class="pattern-link">{{ p.title }}</a>
-                {% else %}
-                  <strong style="color: #6b7280;">{{ p.title }}</strong>
-                {% endif %}
-                <span class="progress-pill" data-progress-badge style="display: none;"></span>
-                <div class="meta">
-                  {% if p.designer %}by {{ p.designer }} · {% endif %}
-                  Source: {{ p.source_terminology.value }}
-                  {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
-                  {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
-                  {% if p.required_tier %} · Tier: {{ p.required_tier }}{% endif %}
-                </div>
-              </div>
+                  <div>
+                    {% if can_open %}
+                      <a href="/patterns/{{ p.id }}" class="pattern-link">{{ display_title }}</a>
+                    {% else %}
+                      <strong style="color: #6b7280;">{{ display_title }}</strong>
+                    {% endif %}
+                    <span class="progress-pill" data-progress-badge style="display: none;"></span>
+                    <div class="meta">
+                      {% if display_designer %}by {{ display_designer }} · {% endif %}
+                      Source: {{ p.source_terminology.value }}
+                      {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
+                      {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
+                      {% if p.required_tier %} · Tier: {{ p.required_tier }}{% endif %}
+                    </div>
+                  </div>
               <div style="display: flex; align-items: center; gap: 0.85rem;">
                 {% if can_open %}
                   <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
@@ -216,7 +238,7 @@
 
                 {% if is_admin %}
                   <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
-                        onsubmit="return confirm('Delete {{ p.title }}?');">
+                        onsubmit="return confirm('Delete {{ display_title | e }}?');"
                     <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
                       Delete
                     </button>

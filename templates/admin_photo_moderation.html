@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Photo Moderation &amp; Audit — ashme5280</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_view.css') }}" />
+</head>
+<body>
+  <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
+    <div style="display:flex; align-items:center; gap:0.85rem;">
+      <a href="/" style="color:#2563eb; text-decoration:none; font-weight:600;">&larr; Pattern Library</a>
+      <a href="/community/photos" style="color:#2563eb; text-decoration:none; font-weight:600;">Community Gallery</a>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+      <span style="font-size:0.85rem; color:#6b7280;">Admin: {{ customer.display_name or customer.email }}</span>
+      <form action="/auth/logout" method="post" style="margin:0;">
+        <button type="submit" class="toolbar-btn secondary">Sign Out</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+      <div>
+        <h1 style="margin:0 0 0.25rem;">Photo Moderation &amp; Safety Audit</h1>
+        <p style="margin:0; font-size:0.88rem; color:#4b5563;">
+          Review community photo submissions before publishing, or audit all member uploads for policy/abuse compliance.
+        </p>
+      </div>
+      <div style="display:flex; gap:0.5rem;">
+        <a href="/admin/moderation/photos?tab=queue"
+           class="toolbar-btn {{ '' if tab == 'queue' else 'secondary' }}"
+           style="text-decoration:none;">
+          Pending Queue ({{ pending_photos|length }})
+        </a>
+        <a href="/admin/moderation/photos?tab=audit"
+           class="toolbar-btn {{ '' if tab == 'audit' else 'secondary' }}"
+           style="text-decoration:none;">
+          All Uploads (Abuse Audit)
+        </a>
+      </div>
+    </div>
+
+    <div id="mod-feedback" aria-live="polite" style="font-size:0.88rem; margin-bottom:0.5rem;"></div>
+
+    {% if tab == "queue" %}
+      {% if pending_photos %}
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:1rem;">
+          {% for photo in pending_photos %}
+            <div class="js-mod-card"
+                 data-photo-id="{{ photo.id }}"
+                 style="border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#fff; display:flex; flex-direction:column;">
+              <a href="{{ photo.image_url }}" target="_blank" rel="noopener" style="display:block; background:#f3f4f6;">
+                <img src="{{ photo.image_url }}"
+                     alt="{{ photo.caption or 'Pending photo' }}"
+                     style="width:100%; height:220px; object-fit:cover; display:block;" />
+              </a>
+              <div style="padding:0.75rem; display:flex; flex-direction:column; gap:0.45rem; flex:1;">
+                <div style="font-size:0.82rem; color:#374151;">
+                  <strong>{{ photo.pattern_title }}</strong>
+                  {% if photo.row_number %} &middot; Row {{ photo.row_number }}{% endif %}
+                </div>
+                <div style="font-size:0.8rem; color:#6b7280;">
+                  Submitted by <strong>{{ photo.author_name }}</strong> (ID #{{ photo.customer_id }})
+                  <br />{{ photo.created_at.strftime("%Y-%m-%d %H:%M UTC") }}
+                </div>
+                {% if photo.caption %}
+                  <p style="margin:0; font-size:0.86rem; background:#f9fafb; padding:0.45rem; border-radius:6px;">
+                    {{ photo.caption }}
+                  </p>
+                {% endif %}
+
+                <input type="text"
+                       class="js-reject-reason"
+                       placeholder="Optional rejection reason..."
+                       style="margin-top:auto; font-size:0.8rem; padding:0.35rem;" />
+
+                <div style="display:flex; gap:0.45rem;">
+                  <button type="button"
+                          class="toolbar-btn js-mod-action"
+                          data-action="approve"
+                          style="flex:1; background:#059669;">
+                    Approve
+                  </button>
+                  <button type="button"
+                          class="toolbar-btn secondary js-mod-action"
+                          data-action="reject"
+                          style="flex:1; color:#991b1b; border-color:#fca5a5;">
+                    Reject
+                  </button>
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="margin:1rem 0; color:#6b7280;">No pending community photos right now—queue is clear.</p>
+      {% endif %}
+
+    {% else %}
+      <div style="background:#fffbeb; border:1px solid #fcd34d; color:#92400e; padding:0.65rem 0.85rem; border-radius:6px; font-size:0.82rem; margin-bottom:1rem;">
+        <strong>Audit Notice:</strong> Viewing private member photos is restricted to admin abuse/safety monitoring and is recorded in the admin audit log.
+      </div>
+
+      <form method="get" action="/admin/moderation/photos" style="display:flex; flex-wrap:wrap; gap:0.65rem; align-items:flex-end; margin-bottom:1rem;">
+        <input type="hidden" name="tab" value="audit" />
+        <label style="font-size:0.82rem;">
+          Member ID
+          <input type="number" name="customer_id" value="{{ filter_customer_id }}" placeholder="e.g. 12" style="width:120px;" />
+        </label>
+        <label style="font-size:0.82rem;">
+          Pattern
+          <select name="pattern_id" style="min-width:190px;">
+            <option value="">All Patterns</option>
+            {% for pat in patterns %}
+              <option value="{{ pat.id }}" {% if filter_pattern_id == (pat.id|string) %}selected{% endif %}>
+                {{ pat.effective_title }}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label style="font-size:0.82rem;">
+          Visibility
+          <select name="visibility">
+            <option value="">All (Private &amp; Public)</option>
+            <option value="private" {% if filter_visibility == "private" %}selected{% endif %}>Private Only</option>
+            <option value="public" {% if filter_visibility == "public" %}selected{% endif %}>Public / Shared Only</option>
+          </select>
+        </label>
+        <button type="submit" class="toolbar-btn">Filter</button>
+        <a href="/admin/moderation/photos?tab=audit" class="toolbar-btn secondary" style="text-decoration:none;">Reset</a>
+      </form>
+
+      {% if audit_photos %}
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:1rem;">
+          {% for photo in audit_photos %}
+            <div class="js-mod-card"
+                 data-photo-id="{{ photo.id }}"
+                 style="border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#fff; display:flex; flex-direction:column;">
+              <a href="{{ photo.image_url }}" target="_blank" rel="noopener" style="display:block; background:#f3f4f6;">
+                <img src="{{ photo.image_url }}"
+                     alt="{{ photo.caption or 'Uploaded photo' }}"
+                     loading="lazy"
+                     style="width:100%; height:190px; object-fit:cover; display:block;" />
+              </a>
+              <div style="padding:0.7rem; display:flex; flex-direction:column; gap:0.35rem; flex:1; font-size:0.82rem;">
+                <div style="display:flex; justify-content:space-between; gap:0.35rem; flex-wrap:wrap;">
+                  <span style="background:#f3f4f6; padding:0.12rem 0.45rem; border-radius:999px; font-weight:600;">
+                    {{ photo.visibility }} / {{ photo.moderation_status }}
+                  </span>
+                  <span>Member #{{ photo.customer_id }}</span>
+                </div>
+                <div><strong>{{ photo.pattern_title }}</strong></div>
+                <div style="color:#6b7280;">{{ photo.author_name }} &middot; {{ photo.created_at.strftime("%Y-%m-%d %H:%M") }}</div>
+                {% if photo.caption %}<p style="margin:0; color:#1f2937;">{{ photo.caption }}</p>{% endif %}
+
+                <button type="button"
+                        class="toolbar-btn secondary js-admin-delete"
+                        style="margin-top:auto; color:#991b1b; border-color:#fca5a5;">
+                  Delete Photo (Abuse Removal)
+                </button>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="margin:1rem 0; color:#6b7280;">No photos match the current audit filter.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      const feedback = document.getElementById("mod-feedback");
+
+      document.body.addEventListener("click", async (e) => {
+        const modBtn = e.target.closest(".js-mod-action");
+        if (modBtn) {
+          const card = modBtn.closest(".js-mod-card");
+          const photoId = card.dataset.photoId;
+          const action = modBtn.dataset.action;
+          const reasonInput = card.querySelector(".js-reject-reason");
+          modBtn.disabled = true;
+
+          try {
+            const resp = await fetch(`/api/admin/progress-photos/${photoId}/moderate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({
+                action,
+                rejection_reason: reasonInput ? reasonInput.value : null,
+              }),
+            });
+            if (!resp.ok) throw new Error("Moderation request failed");
+            card.remove();
+            if (feedback) {
+              feedback.style.color = "#065f46";
+              feedback.textContent = `Photo ${action === "approve" ? "approved for community gallery" : "rejected"}.`;
+            }
+          } catch (err) {
+            modBtn.disabled = false;
+            if (feedback) {
+              feedback.style.color = "#b91c1c";
+              feedback.textContent = err.message;
+            }
+          }
+          return;
+        }
+
+        const delBtn = e.target.closest(".js-admin-delete");
+        if (delBtn) {
+          const card = delBtn.closest(".js-mod-card");
+          const photoId = card.dataset.photoId;
+          if (!window.confirm("Permanently delete this member photo?")) return;
+          delBtn.disabled = true;
+
+          try {
+            const resp = await fetch(`/api/progress-photos/${photoId}`, {
+              method: "DELETE",
+              credentials: "include",
+            });
+            if (!resp.ok) throw new Error("Delete failed");
+            card.remove();
+            if (feedback) {
+              feedback.style.color = "#065f46";
+              feedback.textContent = "Photo permanently deleted.";
+            }
+          } catch (err) {
+            delBtn.disabled = false;
+            if (feedback) {
+              feedback.style.color = "#b91c1c";
+              feedback.textContent = err.message;
+            }
+          }
+        }
+      });
+    });
+  </script>
+</body>
+</html>

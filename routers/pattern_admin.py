@@ -1,0 +1,358 @@
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.attributes import flag_modified
+
+from database import get_db
+from models.customer import ModerationStatus, PhotoVisibility, ProgressPhoto, ShopifyCustomer
+from models.pattern import Pattern
+from routers.shopify_auth import is_admin_customer, require_admin
+from services.progress_photo_storage import (
+    PhotoStorageBackend,
+    build_photo_storage_key,
+    get_photo_storage,
+    sanitize_and_encode_webp,
+)
+
+router = APIRouter(prefix="/api/admin/patterns", tags=["admin-patterns"])
+media_router = APIRouter(tags=["pattern-media"])
+audit_logger = logging.getLogger("ashme5280.admin_audit")
+
+
+class SupplyOverrideItem(BaseModel):
+    id: str | None = None
+    item_type: Literal["yarn", "hook", "notion"] = "yarn"
+    name: str = Field(..., min_length=1, max_length=255)
+    color_code: str | None = Field(default=None, max_length=64)
+    pill_color: str | None = Field(default=None, max_length=64)
+    yarn_weight: str | None = Field(default=None, max_length=64)
+    quantity: float | None = None
+    unit: str | None = Field(default=None, max_length=32)
+
+
+class PatternAdminOverrideRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    designer: str | None = Field(default=None, max_length=255)
+    pattern_note: str | None = None
+    color_labels: dict[str, str | dict[str, Any]] | None = None
+    supplies: list[SupplyOverrideItem] | None = None
+    clear_keys: list[
+        Literal["title", "designer", "pattern_note", "color_labels", "supplies"]
+    ] = Field(default_factory=list)
+
+
+class PatternAdminOverrideResponse(BaseModel):
+    pattern_id: uuid.UUID
+    title: str
+    designer: str | None
+    pattern_note: str | None
+    colors: list[dict[str, Any]]
+    supplies: list[dict[str, Any]]
+    admin_overrides: dict[str, Any]
+    updated_by_admin_id: int | None
+    updated_at: datetime
+
+
+class RemoveGalleryPhotoRequest(BaseModel):
+    storage_key: str
+
+
+async def _get_pattern_or_404(pattern_id: uuid.UUID, db: AsyncSession) -> Pattern:
+    res = await db.execute(select(Pattern).where(Pattern.id == pattern_id))
+    pattern = res.scalar_one_or_none()
+    if not pattern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found.")
+    return pattern
+
+
+async def _resolve_storage_key(
+    *,
+    pattern_id: uuid.UUID,
+    admin_customer: ShopifyCustomer,
+    db: AsyncSession,
+    storage: PhotoStorageBackend,
+    file: UploadFile | None,
+    storage_key: str | None,
+) -> str:
+    if file is not None and file.filename:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
+        webp_bytes, mime_type = sanitize_and_encode_webp(raw_bytes, file.content_type)
+        key = build_photo_storage_key(pattern_id, admin_customer.id)
+        storage.put_private_object(key, webp_bytes, mime_type)
+        return key
+
+    cleaned_key = (storage_key or "").strip()
+    if not cleaned_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either an image file upload or a customer gallery photo storage_key.",
+        )
+
+    res = await db.execute(
+        select(ProgressPhoto).where(
+            ProgressPhoto.pattern_id == pattern_id,
+            ProgressPhoto.storage_key == cleaned_key,
+        )
+    )
+    photo = res.scalar_one_or_none()
+    if not photo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected customer gallery photo was not found for this pattern.",
+        )
+    return photo.storage_key
+
+
+@router.patch("/{pattern_id}/overrides", response_model=PatternAdminOverrideResponse)
+async def update_pattern_admin_overrides(
+    pattern_id: uuid.UUID,
+    payload: PatternAdminOverrideRequest,
+    db: AsyncSession = Depends(get_db),
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+) -> PatternAdminOverrideResponse:
+    stmt = (
+        select(Pattern)
+        .options(selectinload(Pattern.supplies))
+        .where(Pattern.id == pattern_id)
+    )
+    result = await db.execute(stmt)
+    pattern = result.scalar_one_or_none()
+    if not pattern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found.")
+
+    overrides: dict[str, Any] = dict(pattern.admin_overrides or {})
+
+    for key in payload.clear_keys:
+        overrides.pop(key, None)
+
+    if payload.title is not None:
+        overrides["title"] = payload.title.strip()
+    if payload.designer is not None:
+        cleaned_designer = payload.designer.strip()
+        overrides["designer"] = cleaned_designer or None
+    if payload.pattern_note is not None:
+        overrides["pattern_note"] = payload.pattern_note
+
+    if payload.color_labels is not None:
+        existing_labels: dict[str, Any] = dict(overrides.get("color_labels") or {})
+        for orig_color_name, new_val in payload.color_labels.items():
+            if isinstance(new_val, str):
+                trimmed = new_val.strip()
+                if trimmed:
+                    existing_labels[orig_color_name] = trimmed
+                else:
+                    existing_labels.pop(orig_color_name, None)
+            elif isinstance(new_val, dict):
+                existing_labels[orig_color_name] = {
+                    **(
+                        existing_labels.get(orig_color_name)
+                        if isinstance(existing_labels.get(orig_color_name), dict)
+                        else {}
+                    ),
+                    **new_val,
+                }
+        if existing_labels:
+            overrides["color_labels"] = existing_labels
+        else:
+            overrides.pop("color_labels", None)
+
+    if payload.supplies is not None:
+        overrides["supplies"] = [item.model_dump() for item in payload.supplies]
+
+    now_utc = datetime.now(timezone.utc)
+    pattern.admin_overrides = overrides
+    pattern.updated_by_admin_id = admin_customer.id
+    if hasattr(pattern, "updated_at"):
+        pattern.updated_at = now_utc
+    flag_modified(pattern, "admin_overrides")
+
+    db.add(pattern)
+    await db.commit()
+    await db.refresh(pattern)
+
+    return PatternAdminOverrideResponse(
+        pattern_id=pattern.id,
+        title=pattern.effective_title,
+        designer=pattern.effective_designer,
+        pattern_note=pattern.effective_pattern_note,
+        colors=pattern.effective_colors,
+        supplies=pattern.effective_supplies,
+        admin_overrides=pattern.admin_overrides,
+        updated_by_admin_id=pattern.updated_by_admin_id,
+        updated_at=getattr(pattern, "updated_at", None) or now_utc,
+    )
+
+
+@media_router.get("/api/admin/patterns/{pattern_id}/gallery-candidates")
+async def list_pattern_gallery_candidates(
+    pattern_id: uuid.UUID,
+    scope: Literal["approved", "all"] = "approved",
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    await _get_pattern_or_404(pattern_id, db)
+
+    stmt = (
+        select(ProgressPhoto)
+        .options(joinedload(ProgressPhoto.customer))
+        .where(ProgressPhoto.pattern_id == pattern_id)
+        .order_by(desc(ProgressPhoto.created_at))
+        .limit(100)
+    )
+    if scope == "approved":
+        stmt = stmt.where(
+            ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
+            ProgressPhoto.moderation_status == ModerationStatus.APPROVED,
+        )
+
+    res = await db.execute(stmt)
+    photos = res.scalars().all()
+
+    return [
+        {
+            "id": str(p.id),
+            "storage_key": p.storage_key,
+            "image_url": storage.generate_read_url(p.storage_key),
+            "caption": p.caption,
+            "row_number": p.row_number,
+            "visibility": p.visibility.value,
+            "moderation_status": p.moderation_status.value,
+            "author_label": (
+                p.customer.gallery_byline(is_uploader_admin=is_admin_customer(p.customer))
+                if p.customer
+                else "By member"
+            ),
+            "uploader_email": p.customer.email if p.customer else None,
+        }
+        for p in photos
+    ]
+
+
+@media_router.post("/api/admin/patterns/{pattern_id}/profile-photo")
+async def set_pattern_profile_photo(
+    pattern_id: uuid.UUID,
+    file: UploadFile | None = File(default=None),
+    storage_key: str | None = Form(default=None),
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    pattern = await _get_pattern_or_404(pattern_id, db)
+    resolved_key = await _resolve_storage_key(
+        pattern_id=pattern_id,
+        admin_customer=admin_customer,
+        db=db,
+        storage=storage,
+        file=file,
+        storage_key=storage_key,
+    )
+
+    overrides = dict(pattern.admin_overrides or {})
+    overrides["profile_photo_key"] = resolved_key
+    pattern.admin_overrides = overrides
+    pattern.updated_by_admin_id = admin_customer.id
+    flag_modified(pattern, "admin_overrides")
+
+    audit_logger.info(
+        "ADMIN_SET_PROFILE_PHOTO admin_id=%s pattern_id=%s storage_key=%s",
+        admin_customer.id,
+        pattern.id,
+        resolved_key,
+    )
+
+    await db.commit()
+    await db.refresh(pattern)
+
+    return {
+        "profile_photo_key": resolved_key,
+        "profile_photo_url": storage.generate_read_url(resolved_key),
+    }
+
+
+@media_router.post("/api/admin/patterns/{pattern_id}/gallery-photos")
+async def add_pattern_gallery_photo(
+    pattern_id: uuid.UUID,
+    file: UploadFile | None = File(default=None),
+    storage_key: str | None = Form(default=None),
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    pattern = await _get_pattern_or_404(pattern_id, db)
+    resolved_key = await _resolve_storage_key(
+        pattern_id=pattern_id,
+        admin_customer=admin_customer,
+        db=db,
+        storage=storage,
+        file=file,
+        storage_key=storage_key,
+    )
+
+    overrides = dict(pattern.admin_overrides or {})
+    existing = [k for k in (overrides.get("gallery_photo_keys") or []) if isinstance(k, str) and k.strip()]
+    if resolved_key not in existing:
+        existing.append(resolved_key)
+    overrides["gallery_photo_keys"] = existing
+    pattern.admin_overrides = overrides
+    pattern.updated_by_admin_id = admin_customer.id
+    flag_modified(pattern, "admin_overrides")
+
+    audit_logger.info(
+        "ADMIN_ADD_GALLERY_PHOTO admin_id=%s pattern_id=%s storage_key=%s",
+        admin_customer.id,
+        pattern.id,
+        resolved_key,
+    )
+
+    await db.commit()
+    await db.refresh(pattern)
+
+    return {
+        "gallery_photo_keys": existing,
+        "gallery_photos": [
+            {"storage_key": k, "image_url": storage.generate_read_url(k)}
+            for k in existing
+        ],
+    }
+
+
+@media_router.delete("/api/admin/patterns/{pattern_id}/gallery-photos")
+async def remove_pattern_gallery_photo(
+    pattern_id: uuid.UUID,
+    payload: RemoveGalleryPhotoRequest,
+    admin_customer: ShopifyCustomer = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    pattern = await _get_pattern_or_404(pattern_id, db)
+    target = payload.storage_key.strip()
+
+    overrides = dict(pattern.admin_overrides or {})
+    existing = [k for k in (overrides.get("gallery_photo_keys") or []) if isinstance(k, str) and k.strip()]
+    updated = [k for k in existing if k != target]
+
+    overrides["gallery_photo_keys"] = updated
+    pattern.admin_overrides = overrides
+    pattern.updated_by_admin_id = admin_customer.id
+    flag_modified(pattern, "admin_overrides")
+
+    await db.commit()
+    await db.refresh(pattern)
+
+    return {
+        "gallery_photo_keys": updated,
+        "gallery_photos": [
+            {"storage_key": k, "image_url": storage.generate_read_url(k)}
+            for k in updated
+        ],
+    }
