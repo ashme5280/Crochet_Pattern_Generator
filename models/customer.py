@@ -2,11 +2,10 @@ import enum
 import uuid
 from datetime import datetime, timezone
 from typing import Any
-
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Enum,
+    Enum as SAEnum,
     ForeignKey,
     Index,
     Integer,
@@ -21,7 +20,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from models.pattern import Base
 
 
-
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -31,7 +29,7 @@ class PhotoVisibility(str, enum.Enum):
     PUBLIC = "public"
 
 
-class PhotoKind(str, Enum):  # or SQLAlchemy Enum
+class PhotoKind(str, enum.Enum):
     PROGRESS = "progress"   # WIP / in-progress row snapshot
     FINISHED = "finished"   # Completed FO (Finished Object)
 
@@ -172,7 +170,7 @@ class ProgressPhoto(Base):
     row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     visibility: Mapped[PhotoVisibility] = mapped_column(
-        Enum(
+        SAEnum(
             PhotoVisibility,
             name="photo_visibility_enum",
             values_callable=lambda e: [m.value for m in e],
@@ -181,7 +179,7 @@ class ProgressPhoto(Base):
         server_default=PhotoVisibility.PRIVATE.value,
     )
     moderation_status: Mapped[ModerationStatus] = mapped_column(
-        Enum(
+        SAEnum(
             ModerationStatus,
             name="photo_moderation_status_enum",
             values_callable=lambda e: [m.value for m in e],
