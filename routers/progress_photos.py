@@ -30,11 +30,12 @@ from models.customer import (
     ShopifyCustomer,
 )
 from models.pattern import Pattern
+from routers.proxy_guards import require_direct_admin
 from routers.shopify_auth import (
     can_access_pattern,
     get_current_customer,
+    get_view_context,
     is_admin_customer,
-    require_admin,
 )
 from services.progress_photo_storage import (
     LocalDevPhotoStorage,
@@ -323,12 +324,17 @@ async def community_photos_page(
         for p in rows
     ]
 
+    view_ctx = await get_view_context(request, customer)
+
     return templates.TemplateResponse(
         request=request,
         name="community_photos.html",
         context={
             "customer": customer,
-            "is_admin": admin,
+            "actual_is_admin": view_ctx["actual_is_admin"],
+            "view_as": view_ctx["view_as"],
+            "effective_is_member": view_ctx["effective_is_member"],
+            "is_admin": view_ctx["effective_is_admin"],
             "patterns": patterns,
             "selected_pattern_id": str(pattern_id) if pattern_id else "",
             "selected_photo_kind": photo_kind.value if photo_kind else "",
@@ -345,7 +351,7 @@ async def admin_photo_moderation_page(
     pattern_id: uuid.UUID | None = None,
     visibility: PhotoVisibility | None = None,
     photo_kind: PhotoKind | None = None,
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -424,11 +430,17 @@ async def admin_photo_moderation_page(
             "created_at": p.created_at,
         }
 
+    view_ctx = await get_view_context(request, admin_customer)
+
     return templates.TemplateResponse(
         request=request,
         name="admin_photo_moderation.html",
         context={
             "customer": admin_customer,
+            "actual_is_admin": view_ctx["actual_is_admin"],
+            "view_as": view_ctx["view_as"],
+            "effective_is_member": view_ctx["effective_is_member"],
+            "is_admin": view_ctx["effective_is_admin"],
             "tab": tab,
             "patterns": patterns,
             "pending_photos": [_serialize_admin(p) for p in pending_rows],
@@ -524,7 +536,7 @@ async def delete_progress_photo(
 
 @router.get("/api/admin/progress-photos/queue", response_model=list[ProgressPhotoOut])
 async def admin_list_pending_photos(
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -554,7 +566,7 @@ async def admin_list_pending_photos(
 async def admin_moderate_photo(
     photo_id: uuid.UUID,
     payload: ModeratePhotoRequest,
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -605,7 +617,7 @@ async def admin_audit_all_photos(
     visibility: PhotoVisibility | None = None,
     photo_kind: PhotoKind | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):

@@ -6,17 +6,46 @@
   <title>Photo Moderation &amp; Audit — ashme5280</title>
   <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_view.css') }}" />
 </head>
-<body>
+<body data-view-as="{{ view_as or 'admin' }}">
+  {% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
+  {% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
+
   <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
     <a href="/" style="color:#2563eb; text-decoration:none; font-weight:600;">&larr; Back to Pattern Library</a>
     <div style="display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem;">
       <a href="/community/photos" style="color:#2563eb; text-decoration:none; font-weight:600;">Community Gallery</a>
+
+      {% if real_admin %}
+        <form action="/api/admin/view-as" method="post" style="display:inline-flex; align-items:center; gap:0.35rem; margin:0;">
+          <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+          <label for="view-as-select" style="font-size:0.82rem; color:#6b7280;">View as:</label>
+          <select id="view-as-select" name="view_as" onchange="this.form.submit()" style="padding:0.25rem 0.5rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; background:#fff; color:#111827;">
+            <option value="admin" {% if current_view_as == "admin" %}selected{% endif %}>Admin</option>
+            <option value="member" {% if current_view_as == "member" %}selected{% endif %}>Member</option>
+            <option value="free" {% if current_view_as == "free" %}selected{% endif %}>Free</option>
+          </select>
+        </form>
+      {% endif %}
+
       <span style="font-size:0.85rem; color:#6b7280;">{{ customer.display_name or customer.email }}</span>
       <form action="/auth/logout" method="post" style="margin:0;">
         <button type="submit" class="toolbar-btn secondary">Sign Out</button>
       </form>
     </div>
   </header>
+
+  {% if real_admin and current_view_as != "admin" %}
+    <div role="status" style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; border-radius:10px; padding:0.7rem 1rem; margin-bottom:1.25rem; display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; font-size:0.9rem;">
+      <span>
+        Previewing as <strong>{{ current_view_as | capitalize }}</strong> tier. Moderation actions still require real admin permissions on the server.
+      </span>
+      <form action="/api/admin/view-as" method="post" style="margin:0;">
+        <input type="hidden" name="view_as" value="admin" />
+        <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+        <button type="submit" class="toolbar-btn secondary">Return to Admin</button>
+      </form>
+    </div>
+  {% endif %}
 
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">

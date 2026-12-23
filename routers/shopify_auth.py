@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -54,6 +54,8 @@ APPSTLE_MEMBER_TAGS = {
     if t.strip()
 }
 
+VALID_VIEW_AS = ("admin", "member", "free")
+
 redis = Redis.from_url(
     os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
     decode_responses=True,
@@ -87,6 +89,17 @@ def match_appstle_tag(tags: list[str]) -> tuple[bool, str | None]:
     cleaned_tags = [t.strip() for t in tags if t and t.strip()]
     matched = next((t for t in cleaned_tags if t.lower() in APPSTLE_MEMBER_TAGS), None)
     return (matched is not None), matched
+
+
+def normalize_view_as(raw: str | None) -> str:
+    cleaned = (raw or "admin").strip().lower()
+    return cleaned if cleaned in VALID_VIEW_AS else "admin"
+
+
+def sanitize_redirect_target(target: str | None) -> str:
+    if target and target.startswith("/") and not target.startswith("//"):
+        return target
+    return "/"
 
 
 def verify_shopify_webhook_hmac(raw_body: bytes, hmac_header: str | None) -> bool:
@@ -214,7 +227,7 @@ async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str
         if resp.status_code == 401:
             _TOKEN_CACHE["access_token"] = None
             _TOKEN_CACHE["expires_at"] = 0.0
-        resp.raise_for_status()
+        resp.raise_status_code()
         data = resp.json()
 
     customer_node = (data.get("data") or {}).get("customer") or {}
@@ -309,6 +322,7 @@ async def shopify_callback(
             "customer_sub": customer_gid,
             "is_active_member": customer.is_active_member,
             "membership_tier": customer.membership_tier,
+            "view_as": "admin",
             "token": dict(token),
         }),
     )
@@ -478,6 +492,81 @@ def is_admin_customer(customer: ShopifyCustomer | None) -> bool:
     if ADMIN_SHOPIFY_EMAIL and customer.email and customer.email.lower() == ADMIN_SHOPIFY_EMAIL:
         return True
     return False
+
+
+async def get_view_context(
+    request: Request,
+    customer: ShopifyCustomer | None,
+) -> dict[str, object]:
+    """Return UI preview flags without altering real authorization checks."""
+    actual_is_admin = is_admin_customer(customer)
+    view_as = "admin"
+    if actual_is_admin:
+        session_data = await _load_session_payload(request)
+        if session_data:
+            view_as = normalize_view_as(session_data.get("view_as"))
+
+    effective_is_admin = actual_is_admin and view_as == "admin"
+    if effective_is_admin:
+        effective_is_member = True
+    elif view_as == "member":
+        effective_is_member = True
+    elif view_as == "free":
+        effective_is_member = False
+    else:
+        effective_is_member = bool(customer and customer.is_active_member)
+
+    return {
+        "actual_is_admin": actual_is_admin,
+        "view_as": view_as,
+        "effective_is_admin": effective_is_admin,
+        "effective_is_member": effective_is_member,
+    }
+
+
+@router.post("/api/admin/view-as")
+async def set_admin_view_as(
+    request: Request,
+    view_as: str = Form(...),
+    redirect_to: str = Form("/"),
+    customer: ShopifyCustomer = Depends(get_current_customer),
+):
+    from routers.proxy_guards import _is_shopify_app_proxy_request
+
+    if _is_shopify_app_proxy_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin endpoints cannot be accessed via Shopify App Proxy.",
+        )
+
+    if not is_admin_customer(customer):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the site admin can switch preview tiers.",
+        )
+
+    sid = request.session.get("sid")
+    if not sid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No active session")
+
+    key = f"customer_session:{sid}"
+    raw = await redis.get(key)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session data")
+
+    payload["view_as"] = normalize_view_as(view_as)
+    ttl = await redis.ttl(key)
+    if ttl and ttl > 0:
+        await redis.setex(key, ttl, json.dumps(payload))
+    else:
+        await redis.set(key, json.dumps(payload))
+
+    return RedirectResponse(sanitize_redirect_target(redirect_to), status_code=303)
 
 
 async def require_admin(

@@ -11,6 +11,13 @@
 
   let chartRowMatrix = [];
 
+  function getHandedness() {
+    const selectEl = document.querySelector('select[name="handedness"]');
+    const appEl = document.getElementById('pattern-app') || document.body;
+    const raw = selectEl?.value || appEl?.dataset?.handedness || 'right';
+    return String(raw).toLowerCase() === 'left' ? 'left' : 'right';
+  }
+
   function normalizeColorKey(rawKey) {
     if (!rawKey) return '';
     if (window.PatternPalette && typeof window.PatternPalette.normalizeKey === 'function') {
@@ -259,11 +266,19 @@
   function getCanvasCoords(canvas, clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const cellSize = parseInt(canvas.dataset.cellSize || '3', 10);
+    const maxCols = parseInt(canvas.dataset.maxCols || '0', 10);
+    const handedness = canvas.dataset.handedness || getHandedness();
     const scaleX = rect.width ? canvas.width / rect.width : 1;
     const scaleY = rect.height ? canvas.height / rect.height : 1;
     const canvasX = (clientX - rect.left) * scaleX;
     const canvasY = (clientY - rect.top) * scaleY;
-    const col = Math.floor(canvasX / cellSize);
+
+    const visualCol = Math.floor(canvasX / cellSize);
+    const col =
+      handedness === 'left'
+        ? visualCol
+        : Math.max(0, maxCols - 1 - visualCol);
+
     const visualRow = Math.floor(canvasY / cellSize);
     const rIdx = chartRowMatrix.length - 1 - visualRow;
     return { col, visualRow, rIdx };
@@ -279,6 +294,7 @@
     renderChartLegend(chartRowMatrix);
     bindChartLegendEvents();
 
+    const handedness = getHandedness();
     const cellSize = parseInt(document.getElementById('chart-zoom-select')?.value || '3', 10);
     const showGrid = document.getElementById('chart-gridlines')?.checked ?? true;
     const maxCols = Math.max(...chartRowMatrix.map(r => r.cells.length));
@@ -292,6 +308,8 @@
     canvas.style.height = `${pixelHeight}px`;
     canvas.style.maxWidth = 'none';
     canvas.dataset.cellSize = String(cellSize);
+    canvas.dataset.maxCols = String(maxCols);
+    canvas.dataset.handedness = handedness;
 
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ffffff';
@@ -299,9 +317,11 @@
 
     chartRowMatrix.forEach((rowData, rIdx) => {
       const y = (numRows - 1 - rIdx) * cellSize;
+      const rowCols = rowData.cells.length;
       rowData.cells.forEach((cell, cIdx) => {
+        const visualCol = handedness === 'left' ? cIdx : (rowCols - 1 - cIdx);
         ctx.fillStyle = cell.bg;
-        ctx.fillRect(cIdx * cellSize, y, cellSize, cellSize);
+        ctx.fillRect(visualCol * cellSize, y, cellSize, cellSize);
       });
     });
 
@@ -322,7 +342,7 @@
 
     document.dispatchEvent(
       new CustomEvent('pattern:chart-rendered', {
-        detail: { query: getActiveFilterQuery() },
+        detail: { query: getActiveFilterQuery(), handedness },
       })
     );
   };

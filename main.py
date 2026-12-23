@@ -29,14 +29,15 @@ from models.customer import (
 from models.pattern import Pattern, build_pattern_orm
 from routers import pattern_admin, progress_photos
 from routers.pattern_admin import media_router as pattern_media_router, router as pattern_admin_router
+from routers.proxy_guards import require_direct_admin
 from routers.shopify_auth import (
     SESSION_TTL,
     can_access_pattern,
     get_current_customer,
     get_optional_customer,
+    get_view_context,
     is_admin_customer,
     redis,
-    require_admin,
     router as auth_router,
 )
 from schemas.pattern_ast import Terminology
@@ -166,21 +167,27 @@ async def index(
             context={
                 "patterns": [],
                 "customer": None,
+                "actual_is_admin": False,
+                "view_as": "free",
+                "effective_is_member": False,
                 "is_admin": False,
                 "pending_photo_count": 0,
             },
         )
 
-    admin = is_admin_customer(customer)
+    view_ctx = await get_view_context(request, customer)
+    actual_admin = bool(view_ctx["actual_is_admin"])
+    effective_admin = bool(view_ctx["effective_is_admin"])
+
     stmt = select(Pattern).order_by(Pattern.created_at.desc())
-    if not admin:
+    if not actual_admin:
         stmt = stmt.where(Pattern.is_published.is_(True))
 
     result = await db.execute(stmt)
     patterns = result.scalars().all()
 
     pending_photo_count = 0
-    if admin:
+    if actual_admin:
         count_stmt = select(func.count(ProgressPhoto.id)).where(
             ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
             ProgressPhoto.moderation_status == ModerationStatus.PENDING,
@@ -193,7 +200,10 @@ async def index(
         context={
             "patterns": patterns,
             "customer": customer,
-            "is_admin": admin,
+            "actual_is_admin": actual_admin,
+            "view_as": view_ctx["view_as"],
+            "effective_is_member": view_ctx["effective_is_member"],
+            "is_admin": effective_admin,
             "pending_photo_count": pending_photo_count,
         },
     )
@@ -204,7 +214,7 @@ async def upload_pattern(
     file: UploadFile = File(...),
     refresh: bool = Form(False),
     required_tier: str | None = Form(None),
-    customer: ShopifyCustomer = Depends(require_admin),
+    customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Admin-only: Parse PDF via SHA-256 disk cache + LLM/hybrid parser and publish to catalog."""
@@ -277,6 +287,8 @@ async def view_pattern(
         for key in gallery_keys
     ]
 
+    view_ctx = await get_view_context(request, customer)
+
     return templates.TemplateResponse(
         request=request,
         name="pattern_view.html",
@@ -285,7 +297,10 @@ async def view_pattern(
             "pattern": compiled,
             "config": config,
             "customer": customer,
-            "is_admin": is_admin_customer(customer),
+            "actual_is_admin": view_ctx["actual_is_admin"],
+            "view_as": view_ctx["view_as"],
+            "effective_is_member": view_ctx["effective_is_member"],
+            "is_admin": view_ctx["effective_is_admin"],
             "effective_title": db_pattern.effective_title,
             "effective_designer": db_pattern.effective_designer or "Unknown",
             "effective_pattern_note": db_pattern.effective_pattern_note or "",
@@ -360,7 +375,7 @@ async def api_compile_pattern(
 @app.post("/patterns/{pattern_id}/delete")
 async def delete_pattern(
     pattern_id: uuid.UUID,
-    customer: ShopifyCustomer = Depends(require_admin),
+    customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Admin-only: Remove a pattern from the shared catalog."""

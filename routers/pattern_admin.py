@@ -13,7 +13,8 @@ from sqlalchemy.orm.attributes import flag_modified
 from database import get_db
 from models.customer import ModerationStatus, PhotoVisibility, ProgressPhoto, ShopifyCustomer
 from models.pattern import Pattern
-from routers.shopify_auth import is_admin_customer, require_admin
+from routers.proxy_guards import require_direct_admin
+from routers.shopify_auth import is_admin_customer
 from services.progress_photo_storage import (
     PhotoStorageBackend,
     build_photo_storage_key,
@@ -21,8 +22,15 @@ from services.progress_photo_storage import (
     sanitize_and_encode_webp,
 )
 
-router = APIRouter(prefix="/api/admin/patterns", tags=["admin-patterns"])
-media_router = APIRouter(tags=["pattern-media"])
+router = APIRouter(
+    prefix="/api/admin/patterns",
+    tags=["admin-patterns"],
+    dependencies=[Depends(require_direct_admin)],
+)
+media_router = APIRouter(
+    tags=["pattern-media"],
+    dependencies=[Depends(require_direct_admin)],
+)
 audit_logger = logging.getLogger("ashme5280.admin_audit")
 
 
@@ -132,7 +140,7 @@ async def update_pattern_admin_overrides(
     pattern_id: uuid.UUID,
     payload: PatternAdminOverrideRequest,
     db: AsyncSession = Depends(get_db),
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
 ) -> PatternAdminOverrideResponse:
     pattern = await _get_pattern_or_404(pattern_id, db, load_supplies=True)
     overrides: dict[str, Any] = dict(pattern.admin_overrides or {})
@@ -199,7 +207,7 @@ async def update_pattern_admin_overrides(
 async def list_pattern_gallery_candidates(
     pattern_id: uuid.UUID,
     scope: Literal["approved", "all"] = "approved",
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -246,7 +254,7 @@ async def set_pattern_profile_photo(
     pattern_id: uuid.UUID,
     file: UploadFile | None = File(default=None),
     storage_key: str | None = Form(default=None),
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -297,7 +305,7 @@ async def add_pattern_gallery_photo(
     pattern_id: uuid.UUID,
     file: UploadFile | None = File(default=None),
     storage_key: str | None = Form(default=None),
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
@@ -342,7 +350,7 @@ async def add_pattern_gallery_photo(
 async def remove_pattern_gallery_photo(
     pattern_id: uuid.UUID,
     payload: RemoveGalleryPhotoRequest,
-    admin_customer: ShopifyCustomer = Depends(require_admin),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
