@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -19,6 +20,7 @@ from database import get_db
 from models.customer import ShopifyCustomer
 from models.pattern import Pattern
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 IS_PROD = os.environ.get("APP_ENV", "development").lower() == "production"
@@ -27,7 +29,12 @@ CALLBACK_URL = (
     or os.environ.get("SHOPIFY_REDIRECT_URI")
     or "https://patterns.ashme5280.com/auth/shopify/callback"
 )
-DISCOVERY_URL = "https://ashme5280.com/.well-known/openid-configuration"
+SHOPIFY_AUTH_ISSUER = (os.environ.get("SHOPIFY_AUTH_ISSUER") or "").strip().rstrip("/")
+DISCOVERY_URL = (
+    os.environ.get("SHOPIFY_DISCOVERY_URL")
+    or (f"{SHOPIFY_AUTH_ISSUER}/.well-known/openid-configuration" if SHOPIFY_AUTH_ISSUER else "")
+    or "https://ashme5280.com/.well-known/openid-configuration"
+)
 SESSION_TTL = 60 * 60 * 24 * 7  # 7 days
 
 ADMIN_SHOPIFY_GID = os.environ.get("ADMIN_SHOPIFY_GID", "").strip()
@@ -60,7 +67,9 @@ oauth.register(
     server_metadata_url=DISCOVERY_URL,
     client_kwargs={
         "scope": "openid email customer-account-api:full",
-        "token_endpoint_auth_method": "client_secret_basic",
+        "token_endpoint_auth_method": os.environ.get(
+            "SHOPIFY_TOKEN_AUTH_METHOD", "client_secret_basic"
+        ),
     },
 )
 
@@ -82,6 +91,8 @@ def match_appstle_tag(tags: list[str]) -> tuple[bool, str | None]:
 
 def verify_shopify_webhook_hmac(raw_body: bytes, hmac_header: str | None) -> bool:
     """Verify X-Shopify-Hmac-Sha256 header against the raw request body."""
+    if not hmac_header or not SHOPIFY_WEBHOOK_SECRET:
+        return False
     digest = hmac.new(
         SHOPIFY_WEBHOOK_SECRET.encode("utf-8"),
         raw_body,
@@ -118,6 +129,7 @@ async def sync_customer_redis_sessions(
             updated_count += 1
 
     return updated_count
+
 
 _TOKEN_CACHE: dict[str, float | str | None] = {
     "access_token": None,
@@ -176,6 +188,7 @@ async def get_shopify_admin_token(force_refresh: bool = False) -> str:
         "Missing SHOPIFY_ADMIN_CLIENT_ID / SHOPIFY_ADMIN_CLIENT_SECRET (or SHOPIFY_ADMIN_ACCESS_TOKEN)"
     )
 
+
 async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str | None]:
     """Query Shopify Admin GraphQL API for Appstle-applied customer tags."""
     admin_token = await get_shopify_admin_token()
@@ -224,7 +237,8 @@ async def shopify_callback(
 ):
     try:
         token = await oauth.shopify.authorize_access_token(request)
-    except OAuthError:
+    except OAuthError as exc:
+        logger.warning("Shopify OAuth callback failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Login failed. Please start sign-in again.",
@@ -239,7 +253,6 @@ async def shopify_callback(
         )
 
     customer_gid = normalize_shopify_customer_gid(raw_sub)
-    is_member, tier_tag = await check_appstle_membership(customer_gid)
     now = datetime.now(timezone.utc)
 
     stmt = select(ShopifyCustomer).where(
@@ -248,6 +261,17 @@ async def shopify_callback(
     result = await db.execute(stmt)
     customer = result.scalar_one_or_none()
 
+    try:
+        is_member, tier_tag = await check_appstle_membership(customer_gid)
+        membership_checked_at = now
+    except Exception:
+        logger.exception("Failed to sync Appstle membership for %s", customer_gid)
+        is_member = customer.is_active_member if customer is not None else False
+        tier_tag = customer.membership_tier if customer is not None else None
+        membership_checked_at = (
+            customer.membership_checked_at if customer is not None else None
+        )
+
     if customer is None:
         customer = ShopifyCustomer(
             shopify_customer_gid=customer_gid,
@@ -255,7 +279,7 @@ async def shopify_callback(
             display_name=userinfo.get("name") or userinfo.get("email"),
             is_active_member=is_member,
             membership_tier=tier_tag,
-            membership_checked_at=now,
+            membership_checked_at=membership_checked_at,
             last_login_at=now,
         )
         db.add(customer)
@@ -266,7 +290,7 @@ async def shopify_callback(
             customer.display_name = userinfo["name"]
         customer.is_active_member = is_member
         customer.membership_tier = tier_tag
-        customer.membership_checked_at = now
+        customer.membership_checked_at = membership_checked_at
         customer.last_login_at = now
 
     await db.commit()
@@ -400,23 +424,33 @@ async def logout(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+async def _load_session_payload(request: Request) -> dict | None:
+    sid = request.session.get("sid")
+    if not sid:
+        return None
+    stored = await redis.get(f"customer_session:{sid}")
+    if not stored:
+        request.session.clear()
+        return None
+    try:
+        data = json.loads(stored)
+    except json.JSONDecodeError:
+        request.session.clear()
+        return None
+    if not isinstance(data, dict) or "customer_db_id" not in data:
+        return None
+    await redis.expire(f"customer_session:{sid}", SESSION_TTL)
+    return data
+
+
 async def get_current_customer(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> ShopifyCustomer:
-    sid = request.session.get("sid")
-    if not sid:
+    session_data = await _load_session_payload(request)
+    if not session_data:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")
 
-    stored = await redis.get(f"customer_session:{sid}")
-    if not stored:
-        request.session.clear()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
-
-    # Sliding TTL refresh on active usage
-    await redis.expire(f"customer_session:{sid}", SESSION_TTL)
-
-    session_data = json.loads(stored)
     customer = await db.get(ShopifyCustomer, session_data["customer_db_id"])
     if not customer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Customer not found")
@@ -428,15 +462,9 @@ async def get_optional_customer(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> ShopifyCustomer | None:
-    sid = request.session.get("sid")
-    if not sid:
+    session_data = await _load_session_payload(request)
+    if not session_data:
         return None
-    stored = await redis.get(f"customer_session:{sid}")
-    if not stored:
-        request.session.clear()
-        return None
-    await redis.expire(f"customer_session:{sid}", SESSION_TTL)
-    session_data = json.loads(stored)
     return await db.get(ShopifyCustomer, session_data["customer_db_id"])
 
 
