@@ -32,8 +32,8 @@
   function cleanColorToken(rawKey) {
     if (!rawKey) return '';
     const cleaned = String(rawKey)
-      .replace(/\s*,\s*or\s+.*$/i, '') // e.g. "Black, or darkest color." -> "Black"
-      .replace(/\s*\([^)]*\)\s*$/g, '') // trailing notes like "(ch)"
+      .replace(/\s*,\s*or\s+.*$/i, '')
+      .replace(/\s*\([^)]*\)\s*$/g, '')
       .replace(/[.]+$/g, '')
       .trim()
       .replace(/\s+/g, ' ');
@@ -221,15 +221,70 @@
     });
   }
 
+  function buildResolvedPaletteMap(savedPalette) {
+    const resolvedByLower = new Map();
+
+    document.querySelectorAll('.palette-color-input:not(:disabled)').forEach(picker => {
+      const colorKey = normalizeRowColorKey(picker.dataset.colorKey);
+      if (!colorKey) return;
+      const defaultBg = resolveDefaultShade(colorKey, picker.dataset.defaultBg || picker.value);
+      resolvedByLower.set(colorKey.toLowerCase(), defaultBg);
+    });
+
+    Object.entries(savedPalette || {}).forEach(([rawKey, shades]) => {
+      const colorKey = normalizeRowColorKey(rawKey);
+      const lower = colorKey.toLowerCase();
+      const bg = typeof shades === 'string' ? shades : shades?.bg;
+      if (colorKey && activeKeySet.has(lower) && bg) {
+        resolvedByLower.set(lower, bg);
+      }
+    });
+
+    return resolvedByLower;
+  }
+
+  function applyResolvedMapToDOM(resolvedByLower) {
+    const styleCache = new Map();
+
+    document.querySelectorAll('.color-pill[data-color-key]').forEach(pill => {
+      const lower = normalizeRowColorKey(pill.dataset.colorKey).toLowerCase();
+      const bgHex = resolvedByLower.get(lower);
+      if (!bgHex) return;
+
+      let styling = styleCache.get(bgHex);
+      if (!styling) {
+        styling = {
+          bg: bgHex,
+          text: getContrastTextHex(bgHex),
+          border: getSwatchBorder(bgHex),
+        };
+        styleCache.set(bgHex, styling);
+      }
+
+      pill.style.backgroundColor = styling.bg;
+      pill.style.color = styling.text;
+      pill.style.border = styling.border;
+    });
+
+    document.querySelectorAll('.palette-color-input:not(:disabled)').forEach(picker => {
+      const lower = normalizeRowColorKey(picker.dataset.colorKey).toLowerCase();
+      const bgHex = resolvedByLower.get(lower);
+      if (bgHex && picker.value.toLowerCase() !== bgHex.toLowerCase()) {
+        picker.value = bgHex;
+      }
+    });
+  }
+
   window.applyColorToPills = function (rawColorKey, bgHex) {
     const colorKey = normalizeRowColorKey(rawColorKey);
     if (!colorKey || !bgHex) return;
 
+    const lower = colorKey.toLowerCase();
     const resolvedText = getContrastTextHex(bgHex);
     const resolvedBorder = getSwatchBorder(bgHex);
 
     document.querySelectorAll('.color-pill[data-color-key]').forEach(pill => {
-      if (normalizeRowColorKey(pill.dataset.colorKey).toLowerCase() === colorKey.toLowerCase()) {
+      if (normalizeRowColorKey(pill.dataset.colorKey).toLowerCase() === lower) {
         pill.style.backgroundColor = bgHex;
         pill.style.color = resolvedText;
         pill.style.border = resolvedBorder;
@@ -239,35 +294,20 @@
     const picker = Array.from(document.querySelectorAll('.palette-color-input')).find(
       el =>
         !el.disabled &&
-        normalizeRowColorKey(el.dataset.colorKey).toLowerCase() === colorKey.toLowerCase()
+        normalizeRowColorKey(el.dataset.colorKey).toLowerCase() === lower
     );
     if (picker && picker.value.toLowerCase() !== bgHex.toLowerCase()) {
       picker.value = bgHex;
     }
   };
 
-  function restoreDefaultsToPills() {
-    document.querySelectorAll('.palette-color-input:not(:disabled)').forEach(picker => {
-      const colorKey = normalizeRowColorKey(picker.dataset.colorKey);
-      if (!colorKey) return;
-      const defaultBg = resolveDefaultShade(colorKey, picker.dataset.defaultBg || picker.value);
-      window.applyColorToPills(colorKey, defaultBg);
-    });
-  }
-
   function applySavedPaletteToDOM() {
     patternColorIndex = null;
     activeKeySet = refreshActiveColorKeys();
     limitCustomizerToRowColors();
-    restoreDefaultsToPills();
     const savedPalette = readSavedPalette();
-    Object.entries(savedPalette).forEach(([rawKey, shades]) => {
-      const colorKey = normalizeRowColorKey(rawKey);
-      const bg = typeof shades === 'string' ? shades : shades?.bg;
-      if (colorKey && activeKeySet.has(colorKey.toLowerCase()) && bg) {
-        window.applyColorToPills(colorKey, bg);
-      }
-    });
+    const resolvedMap = buildResolvedPaletteMap(savedPalette);
+    applyResolvedMapToDOM(resolvedMap);
     refreshChartIfOpen();
   }
 
@@ -292,7 +332,8 @@
   window.resetCustomPalette = function () {
     const storageKey = getActivePaletteKey();
     safeRemoveItem(storageKey);
-    restoreDefaultsToPills();
+    const defaultsMap = buildResolvedPaletteMap({});
+    applyResolvedMapToDOM(defaultsMap);
     refreshChartIfOpen();
 
     if (window.PatternSync?.scheduleSave) {
@@ -323,9 +364,7 @@
     },
   };
 
-  limitCustomizerToRowColors();
   applySavedPaletteToDOM();
 
-  // Re-apply palette & refresh chart when server progress finishes hydrating
   window.addEventListener('pattern:hydrated', applySavedPaletteToDOM);
 })();

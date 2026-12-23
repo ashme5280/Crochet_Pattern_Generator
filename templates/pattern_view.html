@@ -46,6 +46,7 @@
     {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
     {% set is_default = pattern.default_stitch and (current_st.lower() == pattern.default_stitch.lower()) %}
     {% set badge_color_text = (c.label if (c and c.label) else tok.color) %}
+    {% set count_val = tok.count if tok.count is not none else '' %}
     <span class="color-pill"
           data-color-key="{{ color_key }}"
           data-color-pill="{{ c.name if c else (tok.color or '') }}"
@@ -53,7 +54,7 @@
           title="Click to mark up to stitch {{ end_sts }} complete"
           onclick="setRowStitchProgress(this, event)"
           style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
-      {{ tok.count }}{% if badge_color_text %} {{ badge_color_text }}{% endif %}{% if not is_default %} ({{ current_st }}){% endif %}
+      {% if count_val != '' %}{{ count_val }}{% if badge_color_text %} {% endif %}{% endif %}{{ badge_color_text }}{% if not is_default %} ({{ current_st }}){% endif %}
     </span>
   {% endmacro %}
 
