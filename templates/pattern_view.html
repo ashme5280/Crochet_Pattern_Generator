@@ -506,6 +506,14 @@
         </label>
 
         <label>
+          Photo Type
+          <select id="progress-photo-kind" name="photo_kind" onchange="syncPhotoRowInputState()">
+            <option value="progress" selected>WIP / Progress</option>
+            <option value="finished">Finished Object (FO)</option>
+          </select>
+        </label>
+
+        <label>
           Row # (optional)
           <input type="number"
                  id="progress-photo-row"
@@ -536,6 +544,18 @@
       <div id="progress-photo-status" aria-live="polite" style="margin-top: 0.45rem; font-size: 0.85rem;"></div>
     </form>
 
+    <div class="photo-kind-tabs"
+         role="tablist"
+         aria-label="Filter my photos"
+         style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.65rem;">
+      <button type="button" class="toolbar-btn secondary photo-kind-tab active" data-photo-kind=""
+              onclick="setMyPhotoKindFilter('')">All</button>
+      <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="progress"
+              onclick="setMyPhotoKindFilter('progress')">WIPs</button>
+      <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="finished"
+              onclick="setMyPhotoKindFilter('finished')">Finished (FO)</button>
+    </div>
+
     <div id="my-progress-photos-grid"
          style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem;">
       <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">Loading your photos...</p>
@@ -546,6 +566,17 @@
         <span class="gauge-arrow">▶</span>
         Community WIP &amp; Finished Photos for This Pattern (<span id="community-photo-count">0</span>)
       </summary>
+      <div class="photo-kind-tabs"
+           role="tablist"
+           aria-label="Filter community photos"
+           style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-top:0.65rem;">
+        <button type="button" class="toolbar-btn secondary community-kind-tab active" data-photo-kind=""
+                onclick="setCommunityPhotoKindFilter('')">All</button>
+        <button type="button" class="toolbar-btn secondary community-kind-tab" data-photo-kind="progress"
+                onclick="setCommunityPhotoKindFilter('progress')">WIPs</button>
+        <button type="button" class="toolbar-btn secondary community-kind-tab" data-photo-kind="finished"
+                onclick="setCommunityPhotoKindFilter('finished')">Finished (FO)</button>
+      </div>
       <div id="pattern-community-photos-grid"
            style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem; margin-top: 0.75rem;">
         <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">No approved community photos yet—be the first to share!</p>
@@ -778,6 +809,23 @@
     }
   </script>
   {% endif %}
+
+  <script>
+    function syncPhotoRowInputState() {
+      const kindEl = document.getElementById('progress-photo-kind');
+      const rowEl = document.getElementById('progress-photo-row');
+      if (!kindEl || !rowEl) return;
+      const isFinished = kindEl.value === 'finished';
+      rowEl.disabled = isFinished;
+      if (isFinished) {
+        rowEl.value = '';
+        rowEl.placeholder = 'N/A for Finished Object';
+      } else {
+        rowEl.placeholder = 'e.g. 42';
+      }
+    }
+    document.addEventListener('DOMContentLoaded', syncPhotoRowInputState);
+  </script>
 
   <script src="{{ url_for('static', path='js/pattern_progress.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_palette.js') }}" defer></script>

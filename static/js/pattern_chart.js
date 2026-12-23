@@ -24,6 +24,9 @@
   }
 
   function extractColorNameFromPill(pill) {
+    if (pill.dataset.colorPill) {
+      return normalizeColorKey(pill.dataset.colorPill);
+    }
     if (pill.dataset.colorKey) {
       return normalizeColorKey(pill.dataset.colorKey);
     }
@@ -77,13 +80,24 @@
     return '1px solid rgba(17, 24, 39, 0.2)';
   }
 
-  function expandPillIntoCells(pill, targetCells) {
-    const count = parseInt(pill.textContent.trim(), 10) || 1;
+  function parsePillCount(pill) {
+    const match = pill.textContent.trim().match(/^(\d+)/);
+    return match ? Math.max(1, parseInt(match[1], 10)) : 1;
+  }
+
+  function expandPillIntoCells(pill, targetCells, multiplier = 1) {
+    const count = parsePillCount(pill) * Math.max(1, multiplier);
     const { colorKey, bg } = resolveCellStyle(pill);
-    const label = colorKey ? `${count} ${colorKey}` : pill.textContent.trim();
+    const label = colorKey ? `${parsePillCount(pill)} ${colorKey}` : pill.textContent.trim();
     for (let i = 0; i < count; i++) {
       targetCells.push({ bg, label, colorKey });
     }
+  }
+
+  function parseRepeatTimes(repeatEl) {
+    const text = repeatEl.textContent || '';
+    const match = text.match(/(?:×|x|\*)\s*(\d+)/i);
+    return match ? Math.max(1, parseInt(match[1], 10)) : 1;
   }
 
   function parseRowsForChart() {
@@ -101,14 +115,11 @@
 
         Array.from(tokenFlow.children).forEach(node => {
           if (node.classList.contains('color-pill')) {
-            expandPillIntoCells(node, cells);
+            expandPillIntoCells(node, cells, 1);
           } else if (node.classList.contains('repeat-group')) {
-            const match = node.textContent.match(/×\s*(\d+)/);
-            const times = match ? parseInt(match[1], 10) : 1;
+            const times = parseRepeatTimes(node);
             const innerPills = Array.from(node.querySelectorAll('.color-pill'));
-            for (let t = 0; t < times; t++) {
-              innerPills.forEach(pill => expandPillIntoCells(pill, cells));
-            }
+            innerPills.forEach(pill => expandPillIntoCells(pill, cells, times));
           }
         });
 
@@ -245,6 +256,19 @@
     syncLegendHighlight(getActiveFilterQuery());
   }
 
+  function getCanvasCoords(canvas, clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const cellSize = parseInt(canvas.dataset.cellSize || '3', 10);
+    const scaleX = rect.width ? canvas.width / rect.width : 1;
+    const scaleY = rect.height ? canvas.height / rect.height : 1;
+    const canvasX = (clientX - rect.left) * scaleX;
+    const canvasY = (clientY - rect.top) * scaleY;
+    const col = Math.floor(canvasX / cellSize);
+    const visualRow = Math.floor(canvasY / cellSize);
+    const rIdx = chartRowMatrix.length - 1 - visualRow;
+    return { col, visualRow, rIdx };
+  }
+
   window.renderTapestryChart = function () {
     const canvas = document.getElementById('tapestry-chart-canvas');
     if (!canvas) return;
@@ -260,12 +284,18 @@
     const maxCols = Math.max(...chartRowMatrix.map(r => r.cells.length));
     const numRows = chartRowMatrix.length;
 
-    canvas.width = maxCols * cellSize;
-    canvas.height = numRows * cellSize;
+    const pixelWidth = maxCols * cellSize;
+    const pixelHeight = numRows * cellSize;
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+    canvas.style.width = `${pixelWidth}px`;
+    canvas.style.height = `${pixelHeight}px`;
+    canvas.style.maxWidth = 'none';
     canvas.dataset.cellSize = String(cellSize);
 
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     chartRowMatrix.forEach((rowData, rIdx) => {
       const y = (numRows - 1 - rIdx) * cellSize;
@@ -276,16 +306,16 @@
     });
 
     if (showGrid && cellSize >= 3) {
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
-      ctx.lineWidth = 0.5;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.lineWidth = 0.6;
       ctx.beginPath();
       for (let c = 0; c <= maxCols; c++) {
-        ctx.moveTo(c * cellSize, 0);
-        ctx.lineTo(c * cellSize, canvas.height);
+        ctx.moveTo(c * cellSize + 0.5, 0);
+        ctx.lineTo(c * cellSize + 0.5, canvas.height);
       }
       for (let r = 0; r <= numRows; r++) {
-        ctx.moveTo(0, r * cellSize);
-        ctx.lineTo(canvas.width, r * cellSize);
+        ctx.moveTo(0, r * cellSize + 0.5);
+        ctx.lineTo(canvas.width, r * cellSize + 0.5);
       }
       ctx.stroke();
     }
@@ -300,11 +330,7 @@
   const chartCanvasEl = document.getElementById('tapestry-chart-canvas');
   if (chartCanvasEl) {
     chartCanvasEl.addEventListener('mousemove', (e) => {
-      const rect = chartCanvasEl.getBoundingClientRect();
-      const cellSize = parseInt(chartCanvasEl.dataset.cellSize || '3', 10);
-      const col = Math.floor((e.clientX - rect.left) / cellSize);
-      const visualRow = Math.floor((e.clientY - rect.top) / cellSize);
-      const rIdx = chartRowMatrix.length - 1 - visualRow;
+      const { col, rIdx } = getCanvasCoords(chartCanvasEl, e.clientX, e.clientY);
       const rowData = chartRowMatrix[rIdx];
       const readout = document.getElementById('chart-hover-readout');
       if (!readout) return;
@@ -317,10 +343,7 @@
     });
 
     chartCanvasEl.addEventListener('click', (e) => {
-      const rect = chartCanvasEl.getBoundingClientRect();
-      const cellSize = parseInt(chartCanvasEl.dataset.cellSize || '3', 10);
-      const visualRow = Math.floor((e.clientY - rect.top) / cellSize);
-      const rIdx = chartRowMatrix.length - 1 - visualRow;
+      const { rIdx } = getCanvasCoords(chartCanvasEl, e.clientX, e.clientY);
       const rowData = chartRowMatrix[rIdx];
       if (!rowData) return;
 

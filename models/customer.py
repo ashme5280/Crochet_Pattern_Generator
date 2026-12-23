@@ -31,6 +31,11 @@ class PhotoVisibility(str, enum.Enum):
     PUBLIC = "public"
 
 
+class PhotoKind(str, Enum):  # or SQLAlchemy Enum
+    PROGRESS = "progress"   # WIP / in-progress row snapshot
+    FINISHED = "finished"   # Completed FO (Finished Object)
+
+
 class ModerationStatus(str, enum.Enum):
     NOT_APPLICABLE = "not_applicable"  # Used when visibility == private
     PENDING = "pending"                # Default when visibility == public
@@ -158,6 +163,12 @@ class ProgressPhoto(Base):
     # Private S3 / R2 object key (e.g., "progress/{pattern_id}/{customer_id}/{uuid}.webp")
     storage_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_kind: Mapped[PhotoKind] = mapped_column(
+        SAEnum(PhotoKind, name="photo_kind", values_callable=lambda e: [m.value for m in e]),
+        default=PhotoKind.PROGRESS,
+        server_default=PhotoKind.PROGRESS.value,
+        nullable=False,
+    )
     row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     visibility: Mapped[PhotoVisibility] = mapped_column(

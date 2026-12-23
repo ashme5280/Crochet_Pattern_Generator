@@ -240,6 +240,7 @@ button:hover { opacity: 0.94; }
 }
 #tapestry-chart-canvas {
   display: block;
+  flex-shrink: 0;
   image-rendering: pixelated;
   cursor: crosshair;
 }

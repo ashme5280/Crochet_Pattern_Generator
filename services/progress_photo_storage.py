@@ -4,6 +4,7 @@ import os
 import uuid
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlparse
 
 import boto3
 from botocore.config import Config
@@ -53,12 +54,14 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                     detail=f"Unsupported image container: {img.format}",
                 )
 
+            # Honor camera rotation before stripping EXIF metadata
             oriented = ImageOps.exif_transpose(img)
 
             if oriented.width > MAX_IMAGE_DIMENSION or oriented.height > MAX_IMAGE_DIMENSION:
                 oriented.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
 
             if oriented.mode in ("RGBA", "LA"):
+                # Flatten alpha onto clean white background for consistent WebP rendering
                 background = Image.new("RGB", oriented.size, (255, 255, 255))
                 alpha = oriented.getchannel("A")
                 background.paste(oriented.convert("RGB"), mask=alpha)
@@ -67,6 +70,7 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                 rgb_img = oriented.convert("RGB")
 
             out_buf = io.BytesIO()
+            # Omitting `exif=` and `icc_profile=` ensures metadata is not carried over
             rgb_img.save(out_buf, format="WEBP", quality=85, method=4)
             return out_buf.getvalue(), "image/webp"
 
@@ -80,6 +84,23 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File is not a valid image",
         )
+
+
+def _normalize_r2_endpoint(account_or_endpoint: str) -> str:
+    """Normalize an R2 account ID or endpoint URL into https://<account_id>.r2.cloudflarestorage.com."""
+    raw = account_or_endpoint.strip()
+    if not raw:
+        raise ValueError("R2_ACCOUNT_ID is empty")
+
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    host = (parsed.netloc or parsed.path).split("/", 1)[0].strip().lower()
+    suffix = ".r2.cloudflarestorage.com"
+    if host.endswith(suffix):
+        host = host[: -len(suffix)]
+    if not host:
+        raise ValueError(f"Invalid R2 endpoint/account value: {account_or_endpoint!r}")
+
+    return f"https://{host}{suffix}"
 
 
 class PhotoStorageBackend(Protocol):
@@ -107,7 +128,10 @@ class S3PrivatePhotoStorage:
             endpoint_url=endpoint_url,
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
-            config=Config(signature_version="s3v4"),
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+            ),
         )
 
     def put_private_object(self, storage_key: str, data: bytes, content_type: str) -> None:
@@ -173,9 +197,11 @@ def get_photo_storage() -> PhotoStorageBackend:
     r2_secret_key = (os.environ.get("R2_SECRET_ACCESS_KEY") or "").strip()
 
     if r2_bucket and r2_account_id and r2_access_key and r2_secret_key:
+        endpoint_url = _normalize_r2_endpoint(r2_account_id)
+        logger.debug("Using R2 storage bucket=%s endpoint=%s", r2_bucket, endpoint_url)
         return S3PrivatePhotoStorage(
             bucket=r2_bucket,
-            endpoint_url=f"https://{r2_account_id}.r2.cloudflarestorage.com",
+            endpoint_url=endpoint_url,
             access_key=r2_access_key,
             secret_key=r2_secret_key,
             region="auto",
@@ -183,9 +209,15 @@ def get_photo_storage() -> PhotoStorageBackend:
 
     s3_bucket = (os.environ.get("PROGRESS_PHOTO_S3_BUCKET") or "").strip()
     if s3_bucket:
+        raw_endpoint = (os.environ.get("PROGRESS_PHOTO_S3_ENDPOINT_URL") or "").strip()
+        endpoint_url = (
+            _normalize_r2_endpoint(raw_endpoint)
+            if "r2.cloudflarestorage.com" in raw_endpoint
+            else (raw_endpoint or None)
+        )
         return S3PrivatePhotoStorage(
             bucket=s3_bucket,
-            endpoint_url=(os.environ.get("PROGRESS_PHOTO_S3_ENDPOINT_URL") or "").strip() or None,
+            endpoint_url=endpoint_url,
             access_key=(os.environ.get("PROGRESS_PHOTO_S3_ACCESS_KEY_ID") or "").strip() or None,
             secret_key=(os.environ.get("PROGRESS_PHOTO_S3_SECRET_ACCESS_KEY") or "").strip() or None,
             region=(os.environ.get("PROGRESS_PHOTO_S3_REGION") or "auto").strip(),

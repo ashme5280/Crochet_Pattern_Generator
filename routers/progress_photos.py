@@ -22,7 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from database import get_db
-from models.customer import ModerationStatus, PhotoVisibility, ProgressPhoto, ShopifyCustomer
+from models.customer import (
+    ModerationStatus,
+    PhotoKind,
+    PhotoVisibility,
+    ProgressPhoto,
+    ShopifyCustomer,
+)
 from models.pattern import Pattern
 from routers.shopify_auth import (
     can_access_pattern,
@@ -51,6 +57,7 @@ class ProgressPhotoOut(BaseModel):
     author_name: str | None = None
     uploader_email: str | None = None
     caption: str | None = None
+    photo_kind: PhotoKind = PhotoKind.PROGRESS
     row_number: int | None = None
     visibility: PhotoVisibility
     moderation_status: ModerationStatus
@@ -61,6 +68,10 @@ class ProgressPhotoOut(BaseModel):
 
 class VisibilityUpdateRequest(BaseModel):
     visibility: PhotoVisibility
+
+
+class PhotoKindUpdateRequest(BaseModel):
+    photo_kind: PhotoKind
 
 
 class GalleryNicknameRequest(BaseModel):
@@ -93,6 +104,7 @@ def _to_photo_out(
         author_name=author_name,
         uploader_email=uploader_email,
         caption=photo.caption,
+        photo_kind=photo.photo_kind,
         row_number=photo.row_number,
         visibility=photo.visibility,
         moderation_status=photo.moderation_status,
@@ -125,6 +137,7 @@ async def upload_progress_photo(
     pattern_id: uuid.UUID,
     file: UploadFile = File(...),
     visibility: PhotoVisibility = Form(PhotoVisibility.PRIVATE),
+    photo_kind: PhotoKind = Form(PhotoKind.PROGRESS),
     caption: str | None = Form(default=None),
     row_number: int | None = Form(default=None),
     customer: ShopifyCustomer = Depends(get_current_customer),
@@ -145,13 +158,15 @@ async def upload_progress_photo(
         else ModerationStatus.NOT_APPLICABLE
     )
     cleaned_caption = caption.strip() if caption and caption.strip() else None
+    cleaned_row_number = row_number if photo_kind == PhotoKind.PROGRESS else None
 
     photo = ProgressPhoto(
         pattern_id=pattern_id,
         customer_id=customer.id,
         storage_key=storage_key,
         caption=cleaned_caption,
-        row_number=row_number,
+        photo_kind=photo_kind,
+        row_number=cleaned_row_number,
         visibility=visibility,
         moderation_status=initial_moderation,
     )
@@ -170,20 +185,21 @@ async def upload_progress_photo(
 @router.get("/api/patterns/{pattern_id}/photos/mine", response_model=list[ProgressPhotoOut])
 async def list_my_pattern_photos(
     pattern_id: uuid.UUID,
+    photo_kind: PhotoKind | None = None,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     await _get_pattern_or_404(pattern_id, customer, db)
 
-    stmt = (
-        select(ProgressPhoto)
-        .where(
-            ProgressPhoto.pattern_id == pattern_id,
-            ProgressPhoto.customer_id == customer.id,
-        )
-        .order_by(desc(ProgressPhoto.created_at))
+    stmt = select(ProgressPhoto).where(
+        ProgressPhoto.pattern_id == pattern_id,
+        ProgressPhoto.customer_id == customer.id,
     )
+    if photo_kind is not None:
+        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
+
+    stmt = stmt.order_by(desc(ProgressPhoto.created_at))
     res = await db.execute(stmt)
     photos = res.scalars().all()
     byline = _member_byline(customer)
@@ -193,6 +209,7 @@ async def list_my_pattern_photos(
 @router.get("/api/patterns/{pattern_id}/community-photos", response_model=list[ProgressPhotoOut])
 async def list_pattern_community_photos(
     pattern_id: uuid.UUID,
+    photo_kind: PhotoKind | None = None,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
@@ -207,8 +224,11 @@ async def list_pattern_community_photos(
             ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
             ProgressPhoto.moderation_status == ModerationStatus.APPROVED,
         )
-        .order_by(desc(ProgressPhoto.created_at))
     )
+    if photo_kind is not None:
+        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
+
+    stmt = stmt.order_by(desc(ProgressPhoto.created_at))
     res = await db.execute(stmt)
     photos = res.scalars().all()
     return [
@@ -220,12 +240,13 @@ async def list_pattern_community_photos(
 @router.get("/api/community/photos", response_model=list[ProgressPhotoOut])
 async def list_all_community_photos(
     pattern_id: uuid.UUID | None = None,
+    photo_kind: PhotoKind | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Return approved community progress photos across patterns (optionally filtered by pattern_id)."""
+    """Return approved community progress/finished photos across patterns."""
     stmt = (
         select(ProgressPhoto)
         .options(joinedload(ProgressPhoto.customer))
@@ -236,6 +257,8 @@ async def list_all_community_photos(
     )
     if pattern_id is not None:
         stmt = stmt.where(ProgressPhoto.pattern_id == pattern_id)
+    if photo_kind is not None:
+        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
 
     stmt = stmt.order_by(desc(ProgressPhoto.created_at)).limit(limit)
     res = await db.execute(stmt)
@@ -251,6 +274,7 @@ async def list_all_community_photos(
 async def community_photos_page(
     request: Request,
     pattern_id: uuid.UUID | None = None,
+    photo_kind: PhotoKind | None = None,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
@@ -274,12 +298,13 @@ async def community_photos_page(
             ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
             ProgressPhoto.moderation_status == ModerationStatus.APPROVED,
         )
-        .order_by(desc(ProgressPhoto.created_at))
-        .limit(120)
     )
     if pattern_id is not None:
         stmt = stmt.where(ProgressPhoto.pattern_id == pattern_id)
+    if photo_kind is not None:
+        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
 
+    stmt = stmt.order_by(desc(ProgressPhoto.created_at)).limit(120)
     res = await db.execute(stmt)
     rows = res.scalars().all()
 
@@ -290,6 +315,7 @@ async def community_photos_page(
             "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
             "author_name": _member_byline(p.customer),
             "caption": p.caption,
+            "photo_kind": p.photo_kind.value,
             "row_number": p.row_number,
             "image_url": storage.generate_read_url(p.storage_key),
             "created_at": p.created_at,
@@ -305,6 +331,7 @@ async def community_photos_page(
             "is_admin": admin,
             "patterns": patterns,
             "selected_pattern_id": str(pattern_id) if pattern_id else "",
+            "selected_photo_kind": photo_kind.value if photo_kind else "",
             "photos": photos,
         },
     )
@@ -317,6 +344,7 @@ async def admin_photo_moderation_page(
     customer_id: int | None = None,
     pattern_id: uuid.UUID | None = None,
     visibility: PhotoVisibility | None = None,
+    photo_kind: PhotoKind | None = None,
     admin_customer: ShopifyCustomer = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
@@ -357,16 +385,19 @@ async def admin_photo_moderation_page(
             audit_stmt = audit_stmt.where(ProgressPhoto.pattern_id == pattern_id)
         if visibility is not None:
             audit_stmt = audit_stmt.where(ProgressPhoto.visibility == visibility)
+        if photo_kind is not None:
+            audit_stmt = audit_stmt.where(ProgressPhoto.photo_kind == photo_kind)
 
         audit_res = await db.execute(audit_stmt)
         audit_rows = audit_res.scalars().all()
 
         audit_logger.warning(
-            "ADMIN_MODERATION_PAGE_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s count=%s",
+            "ADMIN_MODERATION_PAGE_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s filter_photo_kind=%s count=%s",
             admin_customer.id,
             customer_id,
             pattern_id,
             visibility.value if visibility else None,
+            photo_kind.value if photo_kind else None,
             len(audit_rows),
         )
 
@@ -384,6 +415,7 @@ async def admin_photo_moderation_page(
             ),
             "author_email": p.customer.email if p.customer else None,
             "caption": p.caption,
+            "photo_kind": p.photo_kind.value,
             "row_number": p.row_number,
             "visibility": p.visibility.value,
             "moderation_status": p.moderation_status.value,
@@ -404,6 +436,7 @@ async def admin_photo_moderation_page(
             "filter_customer_id": customer_id if customer_id is not None else "",
             "filter_pattern_id": str(pattern_id) if pattern_id else "",
             "filter_visibility": visibility.value if visibility else "",
+            "filter_photo_kind": photo_kind.value if photo_kind else "",
         },
     )
 
@@ -429,6 +462,29 @@ async def update_my_photo_visibility(
         photo.rejection_reason = None
     else:
         photo.moderation_status = ModerationStatus.NOT_APPLICABLE
+
+    db.add(photo)
+    await db.commit()
+    await db.refresh(photo)
+    return _to_photo_out(photo, storage, author_name=_member_byline(customer))
+
+
+@router.patch("/api/progress-photos/{photo_id}/kind", response_model=ProgressPhotoOut)
+async def update_my_photo_kind(
+    photo_id: uuid.UUID,
+    payload: PhotoKindUpdateRequest,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.id == photo_id))
+    photo = res.scalar_one_or_none()
+    if not photo or photo.customer_id != customer.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
+
+    photo.photo_kind = payload.photo_kind
+    if payload.photo_kind == PhotoKind.FINISHED:
+        photo.row_number = None
 
     db.add(photo)
     await db.commit()
@@ -547,6 +603,7 @@ async def admin_audit_all_photos(
     customer_id: int | None = None,
     pattern_id: uuid.UUID | None = None,
     visibility: PhotoVisibility | None = None,
+    photo_kind: PhotoKind | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     admin_customer: ShopifyCustomer = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
@@ -559,17 +616,20 @@ async def admin_audit_all_photos(
         stmt = stmt.where(ProgressPhoto.pattern_id == pattern_id)
     if visibility is not None:
         stmt = stmt.where(ProgressPhoto.visibility == visibility)
+    if photo_kind is not None:
+        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
 
     stmt = stmt.order_by(desc(ProgressPhoto.created_at)).limit(limit)
     res = await db.execute(stmt)
     photos = res.scalars().all()
 
     audit_logger.warning(
-        "ADMIN_PHOTO_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s count=%s",
+        "ADMIN_PHOTO_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s filter_photo_kind=%s count=%s",
         admin_customer.id,
         customer_id,
         pattern_id,
         visibility.value if visibility else None,
+        photo_kind.value if photo_kind else None,
         len(photos),
     )
 
