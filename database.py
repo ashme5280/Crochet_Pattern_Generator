@@ -6,14 +6,21 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 load_dotenv()
 
-DATABASE_URL = os.environ.get(
+raw_database_url = os.environ.get(
     "DATABASE_URL",
     "postgresql+asyncpg://postgres:postgres@localhost:5432/pattern_generator",
-)
+).strip()
+
+if raw_database_url.startswith("postgres://"):
+    DATABASE_URL = "postgresql+asyncpg://" + raw_database_url[len("postgres://") :]
+elif raw_database_url.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+asyncpg://" + raw_database_url[len("postgresql://") :]
+else:
+    DATABASE_URL = raw_database_url
 
 engine = create_async_engine(
     DATABASE_URL,
-    echo=False,       # Set to True while debugging SQL queries
+    echo=False,  # Set to True while debugging SQL queries
     pool_pre_ping=True,
 )
 
