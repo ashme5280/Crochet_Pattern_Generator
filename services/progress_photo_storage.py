@@ -1,13 +1,17 @@
 import io
+import logging
 import os
 import uuid
 from pathlib import Path
 from typing import Protocol
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import HTTPException, status
 from PIL import Image, ImageOps, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_MIME_TYPES = {
     "image/jpeg": "JPEG",
@@ -49,14 +53,12 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                     detail=f"Unsupported image container: {img.format}",
                 )
 
-            # Honor camera rotation before stripping EXIF metadata
             oriented = ImageOps.exif_transpose(img)
 
             if oriented.width > MAX_IMAGE_DIMENSION or oriented.height > MAX_IMAGE_DIMENSION:
                 oriented.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
 
             if oriented.mode in ("RGBA", "LA"):
-                # Flatten alpha onto clean white background for consistent WebP rendering
                 background = Image.new("RGB", oriented.size, (255, 255, 255))
                 alpha = oriented.getchannel("A")
                 background.paste(oriented.convert("RGB"), mask=alpha)
@@ -65,10 +67,14 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                 rgb_img = oriented.convert("RGB")
 
             out_buf = io.BytesIO()
-            # Omitting `exif=` and `icc_profile=` ensures metadata is not carried over
             rgb_img.save(out_buf, format="WEBP", quality=85, method=4)
             return out_buf.getvalue(), "image/webp"
 
+    except Image.DecompressionBombError:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image dimensions are too large to process safely",
+        )
     except UnidentifiedImageError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -83,21 +89,25 @@ class PhotoStorageBackend(Protocol):
 
 
 class S3PrivatePhotoStorage:
-    """Stores photos in a private S3 / Cloudflare R2 bucket and mints short-lived presigned URLs."""
+    """Stores photos in a private Cloudflare R2 / S3 bucket and mints presigned URLs."""
 
-    def __init__(self) -> None:
-        self.bucket = os.environ["PROGRESS_PHOTO_S3_BUCKET"]
-        region = os.environ.get("PROGRESS_PHOTO_S3_REGION", "auto")
-        endpoint_url = os.environ.get("PROGRESS_PHOTO_S3_ENDPOINT_URL") or None
-        access_key = os.environ.get("PROGRESS_PHOTO_S3_ACCESS_KEY_ID") or None
-        secret_key = os.environ.get("PROGRESS_PHOTO_S3_SECRET_ACCESS_KEY") or None
-
+    def __init__(
+        self,
+        *,
+        bucket: str,
+        endpoint_url: str | None,
+        access_key: str | None,
+        secret_key: str | None,
+        region: str = "auto",
+    ) -> None:
+        self.bucket = bucket
         self.client = boto3.client(
             "s3",
             region_name=region,
             endpoint_url=endpoint_url,
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
+            config=Config(signature_version="s3v4"),
         )
 
     def put_private_object(self, storage_key: str, data: bytes, content_type: str) -> None:
@@ -119,12 +129,14 @@ class S3PrivatePhotoStorage:
     def delete_object(self, storage_key: str) -> None:
         try:
             self.client.delete_object(Bucket=self.bucket, Key=storage_key)
-        except ClientError:
-            pass
+        except ClientError as exc:
+            code = (exc.response.get("Error") or {}).get("Code", "")
+            if code not in {"NoSuchKey", "404"}:
+                logger.warning("Failed to delete R2 object %s: %s", storage_key, exc)
 
 
 class LocalDevPhotoStorage:
-    """Local fallback when S3/R2 bucket env vars are not configured."""
+    """Local fallback when R2/S3 bucket env vars are not configured."""
 
     def __init__(self, base_dir: str = "/tmp/ashme5280_progress_photos") -> None:
         self.base_path = Path(base_dir)
@@ -142,7 +154,6 @@ class LocalDevPhotoStorage:
         dest.write_bytes(data)
 
     def generate_read_url(self, storage_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str:
-        # Served through an authenticated FastAPI endpoint (never direct static exposure)
         return f"/api/progress-photos/media/{storage_key}"
 
     def delete_object(self, storage_key: str) -> None:
@@ -156,6 +167,28 @@ def build_photo_storage_key(pattern_id: uuid.UUID, customer_id: int) -> str:
 
 
 def get_photo_storage() -> PhotoStorageBackend:
-    if os.environ.get("PROGRESS_PHOTO_S3_BUCKET"):
-        return S3PrivatePhotoStorage()
+    r2_bucket = (os.environ.get("R2_BUCKET_NAME") or "").strip()
+    r2_account_id = (os.environ.get("R2_ACCOUNT_ID") or "").strip()
+    r2_access_key = (os.environ.get("R2_ACCESS_KEY_ID") or "").strip()
+    r2_secret_key = (os.environ.get("R2_SECRET_ACCESS_KEY") or "").strip()
+
+    if r2_bucket and r2_account_id and r2_access_key and r2_secret_key:
+        return S3PrivatePhotoStorage(
+            bucket=r2_bucket,
+            endpoint_url=f"https://{r2_account_id}.r2.cloudflarestorage.com",
+            access_key=r2_access_key,
+            secret_key=r2_secret_key,
+            region="auto",
+        )
+
+    s3_bucket = (os.environ.get("PROGRESS_PHOTO_S3_BUCKET") or "").strip()
+    if s3_bucket:
+        return S3PrivatePhotoStorage(
+            bucket=s3_bucket,
+            endpoint_url=(os.environ.get("PROGRESS_PHOTO_S3_ENDPOINT_URL") or "").strip() or None,
+            access_key=(os.environ.get("PROGRESS_PHOTO_S3_ACCESS_KEY_ID") or "").strip() or None,
+            secret_key=(os.environ.get("PROGRESS_PHOTO_S3_SECRET_ACCESS_KEY") or "").strip() or None,
+            region=(os.environ.get("PROGRESS_PHOTO_S3_REGION") or "auto").strip(),
+        )
+
     return LocalDevPhotoStorage()

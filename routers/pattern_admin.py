@@ -64,8 +64,16 @@ class RemoveGalleryPhotoRequest(BaseModel):
     storage_key: str
 
 
-async def _get_pattern_or_404(pattern_id: uuid.UUID, db: AsyncSession) -> Pattern:
-    res = await db.execute(select(Pattern).where(Pattern.id == pattern_id))
+async def _get_pattern_or_404(
+    pattern_id: uuid.UUID,
+    db: AsyncSession,
+    *,
+    load_supplies: bool = False,
+) -> Pattern:
+    stmt = select(Pattern).where(Pattern.id == pattern_id)
+    if load_supplies:
+        stmt = stmt.options(selectinload(Pattern.supplies))
+    res = await db.execute(stmt)
     pattern = res.scalar_one_or_none()
     if not pattern:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found.")
@@ -112,6 +120,13 @@ async def _resolve_storage_key(
     return photo.storage_key
 
 
+def _touch_pattern_admin_metadata(pattern: Pattern, admin_id: int, now_utc: datetime) -> None:
+    pattern.updated_by_admin_id = admin_id
+    if hasattr(pattern, "updated_at"):
+        pattern.updated_at = now_utc
+    flag_modified(pattern, "admin_overrides")
+
+
 @router.patch("/{pattern_id}/overrides", response_model=PatternAdminOverrideResponse)
 async def update_pattern_admin_overrides(
     pattern_id: uuid.UUID,
@@ -119,16 +134,7 @@ async def update_pattern_admin_overrides(
     db: AsyncSession = Depends(get_db),
     admin_customer: ShopifyCustomer = Depends(require_admin),
 ) -> PatternAdminOverrideResponse:
-    stmt = (
-        select(Pattern)
-        .options(selectinload(Pattern.supplies))
-        .where(Pattern.id == pattern_id)
-    )
-    result = await db.execute(stmt)
-    pattern = result.scalar_one_or_none()
-    if not pattern:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pattern not found.")
-
+    pattern = await _get_pattern_or_404(pattern_id, db, load_supplies=True)
     overrides: dict[str, Any] = dict(pattern.admin_overrides or {})
 
     for key in payload.clear_keys:
@@ -170,10 +176,7 @@ async def update_pattern_admin_overrides(
 
     now_utc = datetime.now(timezone.utc)
     pattern.admin_overrides = overrides
-    pattern.updated_by_admin_id = admin_customer.id
-    if hasattr(pattern, "updated_at"):
-        pattern.updated_at = now_utc
-    flag_modified(pattern, "admin_overrides")
+    _touch_pattern_admin_metadata(pattern, admin_customer.id, now_utc)
 
     db.add(pattern)
     await db.commit()
@@ -258,10 +261,10 @@ async def set_pattern_profile_photo(
     )
 
     overrides = dict(pattern.admin_overrides or {})
+    previous_key = overrides.get("profile_photo_key")
     overrides["profile_photo_key"] = resolved_key
     pattern.admin_overrides = overrides
-    pattern.updated_by_admin_id = admin_customer.id
-    flag_modified(pattern, "admin_overrides")
+    _touch_pattern_admin_metadata(pattern, admin_customer.id, datetime.now(timezone.utc))
 
     audit_logger.info(
         "ADMIN_SET_PROFILE_PHOTO admin_id=%s pattern_id=%s storage_key=%s",
@@ -272,6 +275,16 @@ async def set_pattern_profile_photo(
 
     await db.commit()
     await db.refresh(pattern)
+
+    if isinstance(previous_key, str) and previous_key and previous_key != resolved_key:
+        gallery_keys = set(overrides.get("gallery_photo_keys") or [])
+        in_progress = (
+            await db.execute(
+                select(ProgressPhoto.id).where(ProgressPhoto.storage_key == previous_key).limit(1)
+            )
+        ).scalar_one_or_none()
+        if previous_key not in gallery_keys and in_progress is None:
+            storage.delete_object(previous_key)
 
     return {
         "profile_photo_key": resolved_key,
@@ -304,8 +317,7 @@ async def add_pattern_gallery_photo(
         existing.append(resolved_key)
     overrides["gallery_photo_keys"] = existing
     pattern.admin_overrides = overrides
-    pattern.updated_by_admin_id = admin_customer.id
-    flag_modified(pattern, "admin_overrides")
+    _touch_pattern_admin_metadata(pattern, admin_customer.id, datetime.now(timezone.utc))
 
     audit_logger.info(
         "ADMIN_ADD_GALLERY_PHOTO admin_id=%s pattern_id=%s storage_key=%s",
@@ -343,8 +355,14 @@ async def remove_pattern_gallery_photo(
 
     overrides["gallery_photo_keys"] = updated
     pattern.admin_overrides = overrides
-    pattern.updated_by_admin_id = admin_customer.id
-    flag_modified(pattern, "admin_overrides")
+    _touch_pattern_admin_metadata(pattern, admin_customer.id, datetime.now(timezone.utc))
+
+    audit_logger.info(
+        "ADMIN_REMOVE_GALLERY_PHOTO admin_id=%s pattern_id=%s storage_key=%s",
+        admin_customer.id,
+        pattern.id,
+        target,
+    )
 
     await db.commit()
     await db.refresh(pattern)

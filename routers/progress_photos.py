@@ -4,17 +4,17 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import (
-    Request,
     APIRouter,
     Depends,
     File,
     Form,
     HTTPException,
     Query,
+    Request,
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
@@ -33,6 +33,7 @@ from routers.shopify_auth import (
 from services.progress_photo_storage import (
     LocalDevPhotoStorage,
     PhotoStorageBackend,
+    PRESIGNED_URL_TTL_SECONDS,
     build_photo_storage_key,
     get_photo_storage,
     sanitize_and_encode_webp,
@@ -115,7 +116,11 @@ async def _get_pattern_or_404(
     return pattern
 
 
-@router.post("/api/patterns/{pattern_id}/photos", response_model=ProgressPhotoOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/api/patterns/{pattern_id}/photos",
+    response_model=ProgressPhotoOut,
+    status_code=status.HTTP_201_CREATED,
+)
 async def upload_progress_photo(
     pattern_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -580,10 +585,11 @@ async def admin_audit_all_photos(
 
 
 @router.get("/api/progress-photos/media/{storage_key:path}")
-async def serve_local_progress_photo(
+async def serve_progress_photo_media(
     storage_key: str,
     customer: ShopifyCustomer = Depends(get_current_customer),
     db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.storage_key == storage_key))
     photo = res.scalar_one_or_none()
@@ -598,8 +604,6 @@ async def serve_local_progress_photo(
 
     is_accessible_pattern_media = False
     if not (is_owner or admin or is_approved_public):
-        # Check if this storage_key is used as an admin-set profile photo or additional photo
-        # on any pattern the current customer is allowed to access.
         patterns_res = await db.execute(select(Pattern))
         for p in patterns_res.scalars().all():
             if not can_access_pattern(customer, p):
@@ -622,15 +626,23 @@ async def serve_local_progress_photo(
             photo.visibility.value if photo else None,
         )
 
-    local_storage = LocalDevPhotoStorage()
-    file_path = local_storage._resolve_safe(storage_key)
-    if not file_path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File missing on disk")
+    if isinstance(storage, LocalDevPhotoStorage):
+        file_path = storage._resolve_safe(storage_key)
+        if not file_path.exists():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File missing on disk")
+        return FileResponse(
+            path=file_path,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
 
-    return FileResponse(
-        path=file_path,
-        media_type="image/webp",
-        headers={"Cache-Control": "private, max-age=300"},
+    presigned_url = storage.generate_read_url(storage_key, expires_in=PRESIGNED_URL_TTL_SECONDS)
+    if presigned_url.startswith(("http://", "https://")):
+        return RedirectResponse(url=presigned_url, status_code=307)
+
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Media streaming is not configured for this storage backend.",
     )
 
 

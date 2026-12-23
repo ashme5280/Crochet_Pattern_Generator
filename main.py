@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import logging
 import os
 import re
 import uuid
@@ -12,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.middleware.sessions import SessionMiddleware
@@ -39,15 +40,16 @@ from routers.shopify_auth import (
     router as auth_router,
 )
 from schemas.pattern_ast import Terminology
-from services.pattern_compiler import Handedness, RenderConfig, compile_pattern
 from services.pdf_exporter import (
     apply_admin_overrides_to_compiled,
     render_customized_pattern_pdf,
 )
 from services.pdf_parser import parse_pdf_with_cache
-from services.repository import get_pattern_ast
 from services.progress_photo_storage import PhotoStorageBackend, get_photo_storage
+from services.repository import get_pattern_ast
+from services.pattern_compiler import Handedness, RenderConfig, compile_pattern
 
+logger = logging.getLogger(__name__)
 IS_PROD = os.environ.get("APP_ENV", "development").lower() == "production"
 
 
@@ -108,12 +110,36 @@ def _parse_optional_hook(raw: str | float | None) -> float | None:
     return max(0.25, min(35.0, val))
 
 
+def _build_render_config(
+    terminology: Terminology,
+    handedness: Handedness,
+    target_yarn_weight: str | None,
+    target_hook_mm: str | None,
+    user_gauge_sts: str | None,
+    user_gauge_rows: str | None,
+    user_swatch_size_inches: float,
+) -> RenderConfig:
+    return RenderConfig(
+        terminology=terminology,
+        handedness=handedness,
+        target_yarn_weight=target_yarn_weight or None,
+        target_hook_mm=_parse_optional_hook(target_hook_mm),
+        user_gauge_sts=_optional_float(user_gauge_sts),
+        user_gauge_rows=_optional_float(user_gauge_rows),
+        user_swatch_size_inches=user_swatch_size_inches,
+    )
+
+
 async def _get_accessible_pattern_or_404(
     db: AsyncSession,
     pattern_id: uuid.UUID,
     customer: ShopifyCustomer,
+    *,
+    load_supplies: bool = False,
 ) -> Pattern:
     stmt = select(Pattern).where(Pattern.id == pattern_id)
+    if load_supplies:
+        stmt = stmt.options(selectinload(Pattern.supplies))
     result = await db.execute(stmt)
     db_pattern = result.scalar_one_or_none()
     if db_pattern is None:
@@ -221,32 +247,20 @@ async def view_pattern(
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     """Render a catalog pattern accessible to the signed-in member (or Admin)."""
-    stmt = (
-        select(Pattern)
-        .options(selectinload(Pattern.supplies))
-        .where(Pattern.id == pattern_id)
+    db_pattern = await _get_accessible_pattern_or_404(
+        db, pattern_id, customer, load_supplies=True
     )
-    result = await db.execute(stmt)
-    db_pattern = result.scalar_one_or_none()
-    if db_pattern is None:
-        raise HTTPException(status_code=404, detail="Pattern not found.")
-    if not can_access_pattern(customer, db_pattern):
-        raise HTTPException(
-            status_code=403,
-            detail="An active ashme5280 membership is required to access this pattern.",
-        )
-
     pattern_ast = await get_pattern_ast(db, pattern_id)
     if pattern_ast is None:
         raise HTTPException(status_code=404, detail="Pattern not found.")
 
-    config = RenderConfig(
+    config = _build_render_config(
         terminology=terminology,
         handedness=handedness,
-        target_yarn_weight=target_yarn_weight or None,
-        target_hook_mm=_parse_optional_hook(target_hook_mm),
-        user_gauge_sts=_optional_float(user_gauge_sts),
-        user_gauge_rows=_optional_float(user_gauge_rows),
+        target_yarn_weight=target_yarn_weight,
+        target_hook_mm=target_hook_mm,
+        user_gauge_sts=user_gauge_sts,
+        user_gauge_rows=user_gauge_rows,
         user_swatch_size_inches=user_swatch_size_inches,
     )
     compiled = compile_pattern(pattern_ast, config)
@@ -297,32 +311,20 @@ async def download_pattern_pdf(
     db: AsyncSession = Depends(get_db),
 ):
     """Export the customized pattern and scaled supplies as a printable PDF."""
-    stmt = (
-        select(Pattern)
-        .options(selectinload(Pattern.supplies))
-        .where(Pattern.id == pattern_id)
+    db_pattern = await _get_accessible_pattern_or_404(
+        db, pattern_id, customer, load_supplies=True
     )
-    result = await db.execute(stmt)
-    db_pattern = result.scalar_one_or_none()
-    if db_pattern is None:
-        raise HTTPException(status_code=404, detail="Pattern not found.")
-    if not can_access_pattern(customer, db_pattern):
-        raise HTTPException(
-            status_code=403,
-            detail="An active ashme5280 membership is required to access this pattern.",
-        )
-
     pattern_ast = await get_pattern_ast(db, pattern_id)
     if pattern_ast is None:
         raise HTTPException(status_code=404, detail="Pattern not found.")
 
-    config = RenderConfig(
+    config = _build_render_config(
         terminology=terminology,
         handedness=handedness,
-        target_yarn_weight=target_yarn_weight or None,
-        target_hook_mm=_parse_optional_hook(target_hook_mm),
-        user_gauge_sts=_optional_float(user_gauge_sts),
-        user_gauge_rows=_optional_float(user_gauge_rows),
+        target_yarn_weight=target_yarn_weight,
+        target_hook_mm=target_hook_mm,
+        user_gauge_sts=user_gauge_sts,
+        user_gauge_rows=user_gauge_rows,
         user_swatch_size_inches=user_swatch_size_inches,
     )
     compiled = compile_pattern(pattern_ast, config)
@@ -337,6 +339,7 @@ async def download_pattern_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
 
 @app.post("/api/patterns/{pattern_id}/compile")
 async def api_compile_pattern(
@@ -361,11 +364,7 @@ async def delete_pattern(
     db: AsyncSession = Depends(get_db),
 ):
     """Admin-only: Remove a pattern from the shared catalog."""
-    stmt = select(Pattern).where(Pattern.id == pattern_id)
-    result = await db.execute(stmt)
-    db_pattern = result.scalar_one_or_none()
-    if db_pattern is None:
-        raise HTTPException(status_code=404, detail="Pattern not found.")
+    db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
     await db.delete(db_pattern)
     await db.commit()
     return RedirectResponse(url="/", status_code=303)
@@ -386,7 +385,12 @@ async def get_pattern_progress(
     )
     result = await db.execute(stmt)
     record = result.scalar_one_or_none()
-    print(f"[PROGRESS GET] pattern_id={pattern_id} customer.id={customer.id!r} record_palette={getattr(record, 'custom_palette', None)!r}")
+    logger.debug(
+        "[PROGRESS GET] pattern_id=%s customer_id=%s has_record=%s",
+        pattern_id,
+        customer.id,
+        record is not None,
+    )
 
     if record is None:
         return ProgressResponse()
@@ -432,7 +436,13 @@ async def save_pattern_progress(
         record.row_stitches_done = payload.row_stitches_done
         record.custom_palette = payload.custom_palette
         record.ui_state = payload.ui_state
-    print(f"[PROGRESS PUT] pattern_id={pattern_id} customer.id={customer.id!r} custom_palette={payload.custom_palette!r}")
+
+    logger.debug(
+        "[PROGRESS PUT] pattern_id=%s customer_id=%s palette_keys=%s",
+        pattern_id,
+        customer.id,
+        list(payload.custom_palette.keys()),
+    )
     await db.commit()
     await db.refresh(record)
 
@@ -443,6 +453,7 @@ async def save_pattern_progress(
         ui_state=record.ui_state,
         updated_at=record.updated_at.isoformat(),
     )
+
 
 class PatternProgressSummaryItem(BaseModel):
     done_rows: int = 0

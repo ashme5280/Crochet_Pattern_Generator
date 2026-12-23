@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import secrets
 from datetime import datetime, timezone
@@ -15,22 +16,35 @@ from database import get_db
 from models.customer import ShopifyCustomer
 from models.pattern import Pattern
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 IS_PROD = os.environ.get("APP_ENV", "development").lower() == "production"
 CALLBACK_URL = os.environ.get(
     "SHOPIFY_CALLBACK_URL",
-    "https://patterns.ashme5280.com/auth/shopify/callback",
+    os.environ.get(
+        "SHOPIFY_REDIRECT_URI",
+        "https://patterns.ashme5280.com/auth/shopify/callback",
+    ),
 )
-DISCOVERY_URL = "https://ashme5280.com/.well-known/openid-configuration"
+_AUTH_ISSUER = os.environ.get("SHOPIFY_AUTH_ISSUER", "").strip().rstrip("/")
+DISCOVERY_URL = os.environ.get(
+    "SHOPIFY_DISCOVERY_URL",
+    f"{_AUTH_ISSUER}/.well-known/openid-configuration"
+    if _AUTH_ISSUER
+    else "https://ashme5280.com/.well-known/openid-configuration",
+)
 SESSION_TTL = 60 * 60 * 24 * 7  # 7 days
 
 ADMIN_SHOPIFY_GID = os.environ.get("ADMIN_SHOPIFY_GID", "").strip()
 ADMIN_SHOPIFY_EMAIL = os.environ.get("ADMIN_SHOPIFY_EMAIL", "").strip().lower()
 
 # Optional: Shopify Admin GraphQL credentials to check Appstle membership tags
-SHOPIFY_SHOP_DOMAIN = os.environ.get("SHOPIFY_SHOP_DOMAIN", "ashme5280.myshopify.com")
-SHOPIFY_ADMIN_TOKEN = os.environ.get("SHOPIFY_ADMIN_ACCESS_TOKEN", "")
+SHOPIFY_SHOP_DOMAIN = os.environ.get(
+    "SHOPIFY_STORE_DOMAIN",
+    os.environ.get("SHOPIFY_SHOP_DOMAIN", "ashme5280.myshopify.com"),
+).strip()
+SHOPIFY_ADMIN_TOKEN = os.environ.get("SHOPIFY_ADMIN_ACCESS_TOKEN", "").strip()
 APPSTLE_MEMBER_TAGS = {
     t.strip().lower()
     for t in os.environ.get("APPSTLE_MEMBER_TAGS", "appstle_member").split(",")
@@ -55,10 +69,19 @@ oauth.register(
 )
 
 
-async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str | None]:
+async def close_redis() -> None:
+    await redis.aclose()
+
+
+async def check_appstle_membership(
+    shopify_customer_gid: str,
+    *,
+    fallback_active: bool = False,
+    fallback_tier: str | None = None,
+) -> tuple[bool, str | None]:
     """Query Shopify Admin GraphQL API for Appstle-applied customer tags."""
     if not SHOPIFY_ADMIN_TOKEN:
-        return False, None
+        return fallback_active, fallback_tier
 
     url = f"https://{SHOPIFY_SHOP_DOMAIN}/admin/api/2025-10/graphql.json"
     query = """
@@ -69,19 +92,27 @@ async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str
       }
     }
     """
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(
-            url,
-            headers={
-                "X-Shopify-Access-Token": SHOPIFY_ADMIN_TOKEN,
-                "Content-Type": "application/json",
-            },
-            json={"query": query, "variables": {"id": shopify_customer_gid}},
-        )
-        resp.raise_for_status()
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                url,
+                headers={
+                    "X-Shopify-Access-Token": SHOPIFY_ADMIN_TOKEN,
+                    "Content-Type": "application/json",
+                },
+                json={"query": query, "variables": {"id": shopify_customer_gid}},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+    except httpx.HTTPError as exc:
+        logger.warning("Appstle tag lookup failed for %s: %s", shopify_customer_gid, exc)
+        return fallback_active, fallback_tier
 
-    customer_node = (data.get("data") or {}).get("customer") or {}
+    if payload.get("errors"):
+        logger.warning("Shopify GraphQL errors for %s: %s", shopify_customer_gid, payload["errors"])
+        return fallback_active, fallback_tier
+
+    customer_node = (payload.get("data") or {}).get("customer") or {}
     tags = [t.strip() for t in (customer_node.get("tags") or [])]
     matched = next((t for t in tags if t.lower() in APPSTLE_MEMBER_TAGS), None)
     return (matched is not None), matched
@@ -117,14 +148,18 @@ async def shopify_callback(
             detail="No validated customer identity was returned.",
         )
 
-    is_member, tier_tag = await check_appstle_membership(customer_gid)
     now = datetime.now(timezone.utc)
-
     stmt = select(ShopifyCustomer).where(
         ShopifyCustomer.shopify_customer_gid == customer_gid
     )
     result = await db.execute(stmt)
     customer = result.scalar_one_or_none()
+
+    is_member, tier_tag = await check_appstle_membership(
+        customer_gid,
+        fallback_active=customer.is_active_member if customer else False,
+        fallback_tier=customer.membership_tier if customer else None,
+    )
 
     if customer is None:
         customer = ShopifyCustomer(
@@ -163,7 +198,6 @@ async def shopify_callback(
             "customer_sub": customer_gid,
             "is_active_member": customer.is_active_member,
             "membership_tier": customer.membership_tier,
-            "token": dict(token),
         }),
     )
 
@@ -183,6 +217,29 @@ async def logout(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+async def _load_session_customer(
+    request: Request,
+    db: AsyncSession,
+) -> ShopifyCustomer | None:
+    sid = request.session.get("sid")
+    if not sid:
+        return None
+
+    key = f"customer_session:{sid}"
+    stored = await redis.get(key)
+    if not stored:
+        request.session.clear()
+        return None
+
+    await redis.expire(key, SESSION_TTL)
+    session_data = json.loads(stored)
+    customer_db_id = session_data.get("customer_db_id")
+    if not customer_db_id:
+        return None
+
+    return await db.get(ShopifyCustomer, customer_db_id)
+
+
 async def get_current_customer(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -191,18 +248,9 @@ async def get_current_customer(
     if not sid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")
 
-    stored = await redis.get(f"customer_session:{sid}")
-    if not stored:
-        request.session.clear()
+    customer = await _load_session_customer(request, db)
+    if customer is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
-
-    # Sliding TTL refresh on active usage
-    await redis.expire(f"customer_session:{sid}", SESSION_TTL)
-
-    session_data = json.loads(stored)
-    customer = await db.get(ShopifyCustomer, session_data["customer_db_id"])
-    if not customer:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Customer not found")
 
     return customer
 
@@ -211,16 +259,7 @@ async def get_optional_customer(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> ShopifyCustomer | None:
-    sid = request.session.get("sid")
-    if not sid:
-        return None
-    stored = await redis.get(f"customer_session:{sid}")
-    if not stored:
-        request.session.clear()
-        return None
-    await redis.expire(f"customer_session:{sid}", SESSION_TTL)
-    session_data = json.loads(stored)
-    return await db.get(ShopifyCustomer, session_data["customer_db_id"])
+    return await _load_session_customer(request, db)
 
 
 def is_admin_customer(customer: ShopifyCustomer | None) -> bool:
@@ -249,8 +288,11 @@ def can_access_pattern(customer: ShopifyCustomer, pattern: Pattern) -> bool:
         return True
     if not pattern.is_published or not customer.is_active_member:
         return False
-    if pattern.required_tier and customer.membership_tier != pattern.required_tier:
-        return False
+    if pattern.required_tier:
+        customer_tier = (customer.membership_tier or "").strip().lower()
+        required_tier = pattern.required_tier.strip().lower()
+        if customer_tier != required_tier:
+            return False
     return True
 
 

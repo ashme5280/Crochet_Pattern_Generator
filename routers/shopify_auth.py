@@ -496,8 +496,9 @@ def can_access_pattern(customer: ShopifyCustomer, pattern: Pattern) -> bool:
         return True
     if not pattern.is_published or not customer.is_active_member:
         return False
-    if pattern.required_tier and customer.membership_tier != pattern.required_tier:
-        return False
+    if pattern.required_tier:
+        if (customer.membership_tier or "").strip().lower() != pattern.required_tier.strip().lower():
+            return False
     return True
 
 
