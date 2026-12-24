@@ -108,6 +108,7 @@ class PhotoStorageBackend(Protocol):
     def put_private_object(self, storage_key: str, data: bytes, content_type: str) -> None: ...
     def generate_read_url(self, storage_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str: ...
     def delete_object(self, storage_key: str) -> None: ...
+    async def object_exists(self, key: str) -> bool: ...
     async def upload_bytes(
         self,
         key: str,
@@ -166,6 +167,23 @@ class S3PrivatePhotoStorage:
             code = (exc.response.get("Error") or {}).get("Code", "")
             if code not in {"NoSuchKey", "404"}:
                 logger.warning("Failed to delete R2 object %s: %s", storage_key, exc)
+
+    async def object_exists(self, key: str) -> bool:
+        object_key = key.lstrip("/")
+
+        def _head() -> bool:
+            try:
+                self.client.head_object(Bucket=self.bucket, Key=object_key)
+                return True
+            except ClientError as exc:
+                err = exc.response.get("Error") or {}
+                code = str(err.get("Code", ""))
+                status_code = int((exc.response.get("ResponseMetadata") or {}).get("HTTPStatusCode") or 0)
+                if code in {"NoSuchKey", "404", "NotFound"} or status_code == 404:
+                    return False
+                raise
+
+        return await asyncio.to_thread(_head)
 
     async def upload_bytes(
         self,
@@ -237,6 +255,10 @@ class LocalDevPhotoStorage:
         dest = self._resolve_safe(storage_key)
         if dest.exists():
             dest.unlink()
+
+    async def object_exists(self, key: str) -> bool:
+        dest = self._resolve_safe(key)
+        return await asyncio.to_thread(dest.exists)
 
     async def upload_bytes(
         self,

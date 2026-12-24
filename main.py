@@ -7,6 +7,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -93,6 +94,61 @@ BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 if (BASE_DIR / "static").exists():
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+def extract_youtube_video_id(raw_url: str | None) -> tuple[str | None, int]:
+    if not raw_url:
+        return None, 0
+    text = raw_url.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        return text, 0
+
+    parsed = urlparse(text if "://" in text else f"https://{text}")
+    host = (parsed.netloc or "").lower().removeprefix("www.")
+    qs = parse_qs(parsed.query)
+    start_raw = (qs.get("t") or qs.get("start") or ["0"])[0]
+    start_sec = int(re.sub(r"\D", "", start_raw) or "0")
+
+    video_id = None
+    if host == "youtu.be":
+        video_id = parsed.path.strip("/").split("/", 1)[0] or None
+    elif host in {"youtube.com", "m.youtube.com", "youtube-nocookie.com"}:
+        if parsed.path == "/watch":
+            video_id = (qs.get("v") or [None])[0]
+        else:
+            parts = [p for p in parsed.path.split("/") if p]
+            if len(parts) >= 2 and parts[0] in {"embed", "shorts", "live", "v"}:
+                video_id = parts[1]
+
+    if video_id and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return video_id, start_sec
+    return None, 0
+
+
+def _normalize_tutorials(raw_tutorials: object) -> list[dict[str, object]]:
+    if not isinstance(raw_tutorials, list):
+        return []
+    normalized: list[dict[str, object]] = []
+    for idx, item in enumerate(raw_tutorials, start=1):
+        if not isinstance(item, dict):
+            continue
+        raw_source = item.get("url") or item.get("youtube_url") or item.get("youtube_id")
+        vid_id, start_sec = extract_youtube_video_id(str(raw_source) if raw_source else None)
+        if not vid_id:
+            continue
+        raw_start = item.get("start_sec")
+        if isinstance(raw_start, (int, float)) and raw_start > 0:
+            start_sec = int(raw_start)
+        title = str(item.get("title") or f"Tutorial {idx}").strip() or f"Tutorial {idx}"
+        normalized.append(
+            {
+                "title": title,
+                "url": str(item.get("url") or f"https://www.youtube.com/watch?v={vid_id}").strip(),
+                "youtube_id": vid_id,
+                "start_sec": start_sec,
+            }
+        )
+    return normalized
 
 
 def _optional_float(val: str | None) -> float | None:
@@ -350,6 +406,19 @@ async def view_pattern(
     ]
 
     original_pdf_key = getattr(db_pattern, "original_pdf_key", None)
+    if not original_pdf_key:
+        candidate_key = f"patterns/{pattern_id}/original.pdf"
+        if hasattr(storage, "object_exists") and await storage.object_exists(candidate_key):
+            original_pdf_key = candidate_key
+
+    raw_tutorials = (
+        getattr(db_pattern, "effective_tutorials", None)
+        or getattr(db_pattern, "tutorials_json", None)
+        or getattr(db_pattern, "tutorials", None)
+        or []
+    )
+    normalized_tutorials = _normalize_tutorials(raw_tutorials)
+
     view_ctx = await get_view_context(request, customer)
 
     return templates.TemplateResponse(
@@ -370,6 +439,8 @@ async def view_pattern(
             "effective_pattern_note": db_pattern.effective_pattern_note or "",
             "effective_colors": db_pattern.effective_colors,
             "effective_supplies": db_pattern.effective_supplies,
+            "effective_tutorials": normalized_tutorials,
+            "pattern_tutorials": normalized_tutorials,
             "profile_photo_url": profile_photo_url,
             "pattern_gallery_photos": pattern_gallery_photos,
         },
@@ -429,15 +500,19 @@ async def download_original_pattern_pdf(
 ):
     """Download the admin-uploaded original PDF for patterns the user can access."""
     db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
-    pdf_key = getattr(db_pattern, "original_pdf_key", None)
-    if not pdf_key:
-        raise HTTPException(status_code=404, detail="No original PDF has been uploaded for this pattern.")
+    pdf_key = getattr(db_pattern, "original_pdf_key", None) or f"patterns/{pattern_id}/original.pdf"
 
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", db_pattern.title or "pattern").strip("_") or "pattern"
     filename = f"{safe_slug}_original.pdf"
 
     if hasattr(storage, "download_bytes"):
-        pdf_bytes = await storage.download_bytes(pdf_key)
+        try:
+            pdf_bytes = await storage.download_bytes(pdf_key)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="No original PDF has been uploaded for this pattern.",
+            ) from exc
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",

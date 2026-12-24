@@ -234,39 +234,39 @@
       </details>
 
       <div class="btn-row">
-              <button type="submit">Update Pattern</button>
-              <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
-                      style="background: #059669;">
-                Download Printable PDF
-              </button>
-              {% if has_original_pdf %}
-                <a href="/patterns/{{ pattern_id }}/original-pdf"
-                   class="toolbar-btn secondary"
-                   style="text-decoration: none;">
-                  Download Original PDF
-                </a>
-              {% endif %}
-              <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
-            </div>
-          </form>
+        <button type="submit">Update Pattern</button>
+        <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
+                style="background: #059669;">
+          Download Printable PDF
+        </button>
+        {% if has_original_pdf %}
+          <a href="/patterns/{{ pattern_id }}/original-pdf"
+             class="toolbar-btn secondary"
+             style="text-decoration: none;">
+            Download Original PDF
+          </a>
+        {% endif %}
+        <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
+      </div>
+    </form>
 
-          {% if is_admin %}
-            <form action="/patterns/upload"
-                  method="post"
-                  enctype="multipart/form-data"
-                  style="display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem;">
-              <input type="hidden" name="pattern_id" value="{{ pattern_id }}" />
-              <input type="hidden" name="refresh" value="true" />
-              <label class="toolbar-btn secondary" style="cursor: pointer; margin: 0;">
-                Upload Original PDF
-                <input type="file"
-                       name="file"
-                       accept=".pdf,application/pdf"
-                       style="display: none;"
-                       onchange="if (this.files.length) this.form.submit();" />
-              </label>
-            </form>
-          {% endif %}
+    {% if is_admin %}
+      <form action="/patterns/upload"
+            method="post"
+            enctype="multipart/form-data"
+            style="display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem;">
+        <input type="hidden" name="pattern_id" value="{{ pattern_id }}" />
+        <input type="hidden" name="refresh" value="true" />
+        <label class="toolbar-btn secondary" style="cursor: pointer; margin: 0;">
+          <span class="upload-pdf-label">Upload Original PDF</span>
+          <input type="file"
+                 name="file"
+                 accept=".pdf,application/pdf"
+                 style="display: none;"
+                 onchange="if (this.files.length) { this.closest('form').querySelector('.upload-pdf-label').textContent = 'Uploading PDF...'; this.form.submit(); }" />
+        </label>
+      </form>
+    {% endif %}
   </div>
 
   <div class="card">
@@ -406,6 +406,8 @@
         </div>
       </details>
 
+      {% set active_tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
+
       {% if is_admin %}
         <div class="admin-toolbar" style="margin: 1rem 0; display: flex; gap: 0.5rem; align-items: center;">
           <button type="button" id="open-admin-edit-btn" class="btn btn-secondary">
@@ -449,6 +451,12 @@
               <button type="button" id="admin-add-supply-btn">+ Add Supply Item</button>
             </fieldset>
 
+            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+              <legend><strong>Video Tutorials (YouTube Links)</strong></legend>
+              <div id="admin-tutorials-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+              <button type="button" id="admin-add-tutorial-btn">+ Add YouTube Video</button>
+            </fieldset>
+
             <div style="display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 1.25rem;">
               <button type="button" id="admin-clear-overrides-btn" style="color: #991b1b;">
                 Reset All Overrides to Parsed
@@ -462,7 +470,7 @@
         </dialog>
 
         <script id="admin-initial-data" type="application/json">
-          {{ {"colors": effective_colors, "supplies": effective_supplies} | tojson }}
+          {{ {"colors": effective_colors, "supplies": effective_supplies, "tutorials": active_tutorials} | tojson }}
         </script>
         <script src="{{ url_for('static', path='js/pattern_admin_edit.js') }}" defer></script>
       {% endif %}
@@ -515,6 +523,67 @@
       <strong>Pattern Note:</strong>
       <span data-pattern-note>{{ shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".") }}</span>
     </div>
+  {% endif %}
+
+  {% set tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
+  {% if tutorials %}
+    <details class="gauge-details" id="video-tutorials-details">
+      <summary class="gauge-summary">
+        <span class="gauge-arrow">▶</span>
+        Video Tutorials ({{ tutorials|length }})
+      </summary>
+      <div class="gauge-box">
+        <div style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:0.75rem;">
+          <label style="flex:1; min-width:220px; margin:0;">
+            Select Tutorial
+            <select id="tutorial-video-select" onchange="loadSelectedTutorialVideo()">
+              {% for vid in tutorials %}
+                <option value="{{ vid.youtube_id }}" data-start="{{ vid.start_sec or 0 }}">
+                  {{ vid.title or ("Tutorial " ~ loop.index) }}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="button" class="toolbar-btn" onclick="loadSelectedTutorialVideo()">
+            Play Video
+          </button>
+        </div>
+
+        <div id="tutorial-player-wrap" style="border:1px solid #e5e7eb; border-radius:10px; overflow:hidden; background:#0f172a;">
+          <div id="tutorial-player-placeholder" style="padding:1.25rem; color:#e2e8f0; font-size:0.9rem;">
+            Choose a tutorial above and click <strong>Play Video</strong> to load the player.
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <script>
+      function loadSelectedTutorialVideo() {
+        const selectEl = document.getElementById("tutorial-video-select");
+        const wrapEl = document.getElementById("tutorial-player-wrap");
+        if (!selectEl || !wrapEl) return;
+
+        const videoId = (selectEl.value || "").trim();
+        if (!videoId) return;
+
+        const opt = selectEl.selectedOptions[0];
+        const startSec = Number(opt?.dataset?.start || 0);
+        const params = new URLSearchParams({
+          rel: "0",
+          autoplay: "1",
+        });
+        if (startSec > 0) params.set("start", String(startSec));
+
+        const iframe = document.createElement("iframe");
+        iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+        iframe.title = opt?.textContent?.trim() || "YouTube tutorial";
+        iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+        iframe.allowFullscreen = true;
+        iframe.style.cssText = "width:100%; aspect-ratio:16/9; border:0; display:block;";
+
+        wrapEl.replaceChildren(iframe);
+      }
+    </script>
   {% endif %}
 
   <div class="card" id="progress-photos-card" data-pattern-id="{{ pattern_id }}">
@@ -1001,6 +1070,7 @@
       function closeLightbox() {
         lb.hidden = true;
         imgEl.src = "";
+        applyZoom(1);
         document.body.style.overflow = "";
       }
 

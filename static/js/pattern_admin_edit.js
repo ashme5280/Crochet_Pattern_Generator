@@ -10,19 +10,22 @@ document.addEventListener("DOMContentLoaded", () => {
   const colorPillsList = document.getElementById("admin-color-pills-list");
   const suppliesList = document.getElementById("admin-supplies-list");
   const addSupplyBtn = document.getElementById("admin-add-supply-btn");
+  const tutorialsList = document.getElementById("admin-tutorials-list");
+  const addTutorialBtn = document.getElementById("admin-add-tutorial-btn");
   const initialDataEl = document.getElementById("admin-initial-data");
 
   if (!modal || !form || !openBtn) return;
 
   const patternId = form.dataset.patternId || document.body.dataset.patternId;
 
-  let initialState = { colors: [], supplies: [] };
+  let initialState = { colors: [], supplies: [], tutorials: [] };
   if (initialDataEl && initialDataEl.textContent) {
     try {
       const parsed = JSON.parse(initialDataEl.textContent);
       initialState = {
         colors: Array.isArray(parsed.colors) ? parsed.colors : [],
         supplies: Array.isArray(parsed.supplies) ? parsed.supplies : [],
+        tutorials: Array.isArray(parsed.tutorials) ? parsed.tutorials : [],
       };
     } catch (err) {
       console.warn("Could not parse #admin-initial-data:", err);
@@ -152,6 +155,45 @@ document.addEventListener("DOMContentLoaded", () => {
     suppliesList.innerHTML = supplies.map((s) => buildSupplyRowHtml(s)).join("");
   }
 
+  function buildTutorialRowHtml(tutorial = {}) {
+    const title = tutorial.title || "";
+    const url =
+      tutorial.url ||
+      tutorial.youtube_url ||
+      (tutorial.youtube_id ? `https://www.youtube.com/watch?v=${tutorial.youtube_id}` : "");
+
+    return `
+      <div class="admin-tutorial-row"
+           style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(200px,1.6fr) auto;gap:0.4rem;align-items:center;background:#f9fafb;padding:0.45rem;border-radius:6px;border:1px solid #e5e7eb;">
+        <input type="text"
+               class="js-tutorial-title"
+               value="${escapeAttr(title)}"
+               placeholder="Tutorial title (e.g. scblo Color Changes)"
+               style="padding:0.3rem 0.45rem;font-size:0.84rem;" />
+        <input type="url"
+               class="js-tutorial-url"
+               value="${escapeAttr(url)}"
+               placeholder="https://www.youtube.com/watch?v=..."
+               style="padding:0.3rem 0.45rem;font-size:0.84rem;" />
+        <button type="button"
+                class="js-remove-tutorial-btn"
+                title="Remove tutorial link"
+                style="padding:0.25rem 0.45rem;font-size:0.8rem;color:#991b1b;">
+          ✕
+        </button>
+      </div>
+    `;
+  }
+
+  function renderTutorialRows(tutorials) {
+    if (!tutorialsList) return;
+    if (!tutorials.length) {
+      tutorialsList.innerHTML = `<p style="margin:0;font-size:0.85rem;color:#6b7280;">No YouTube tutorials linked yet. Click "+ Add YouTube Video" to add one.</p>`;
+      return;
+    }
+    tutorialsList.innerHTML = tutorials.map((t) => buildTutorialRowHtml(t)).join("");
+  }
+
   function collectSuppliesFromForm() {
     if (!suppliesList) return [];
     const rows = Array.from(suppliesList.querySelectorAll(".admin-supply-row"));
@@ -183,6 +225,19 @@ document.addEventListener("DOMContentLoaded", () => {
           quantity: Number.isFinite(parsedQty) ? parsedQty : null,
           unit,
         };
+      })
+      .filter(Boolean);
+  }
+
+  function collectTutorialsFromForm() {
+    if (!tutorialsList) return [];
+    const rows = Array.from(tutorialsList.querySelectorAll(".admin-tutorial-row"));
+    return rows
+      .map((row, idx) => {
+        const url = row.querySelector(".js-tutorial-url")?.value?.trim() || "";
+        if (!url) return null;
+        const title = row.querySelector(".js-tutorial-title")?.value?.trim() || `Tutorial ${idx + 1}`;
+        return { title, url };
       })
       .filter(Boolean);
   }
@@ -234,10 +289,15 @@ document.addEventListener("DOMContentLoaded", () => {
       initialState.supplies = data.supplies;
     }
 
+    if (Array.isArray(data.tutorials)) {
+      initialState.tutorials = data.tutorials;
+    }
+
     if (initialDataEl) {
       initialDataEl.textContent = JSON.stringify({
         colors: initialState.colors,
         supplies: initialState.supplies,
+        tutorials: initialState.tutorials,
       });
     }
   }
@@ -260,6 +320,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function openModal() {
     renderColorPillInputs(initialState.colors);
     renderSupplyRows(initialState.supplies);
+    renderTutorialRows(initialState.tutorials);
     if (typeof modal.showModal === "function") {
       modal.showModal();
     } else {
@@ -289,8 +350,20 @@ document.addEventListener("DOMContentLoaded", () => {
   suppliesList?.addEventListener("click", (e) => {
     const removeBtn = e.target.closest(".js-remove-supply-btn");
     if (!removeBtn) return;
-    const row = removeBtn.closest(".admin-supply-row");
-    row?.remove();
+    removeBtn.closest(".admin-supply-row")?.remove();
+  });
+
+  addTutorialBtn?.addEventListener("click", () => {
+    if (!tutorialsList) return;
+    const emptyMsg = tutorialsList.querySelector("p");
+    if (emptyMsg) emptyMsg.remove();
+    tutorialsList.insertAdjacentHTML("beforeend", buildTutorialRowHtml({ title: "", url: "" }));
+  });
+
+  tutorialsList?.addEventListener("click", (e) => {
+    const removeBtn = e.target.closest(".js-remove-tutorial-btn");
+    if (!removeBtn) return;
+    removeBtn.closest(".admin-tutorial-row")?.remove();
   });
 
   form.addEventListener("submit", async (e) => {
@@ -303,6 +376,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const patternNote = String(formData.get("pattern_note") || "");
     const colorLabels = collectColorLabelsFromForm();
     const supplies = collectSuppliesFromForm();
+    const tutorials = collectTutorialsFromForm();
 
     if (!title) {
       setStatus("Title cannot be empty.", true);
@@ -322,10 +396,12 @@ document.addEventListener("DOMContentLoaded", () => {
         pattern_note: patternNote,
         color_labels: colorLabels,
         supplies,
+        tutorials,
       });
       applyLiveDomUpdates(updated);
       setStatus("Saved changes for all viewers.");
       closeModal();
+      window.location.reload();
     } catch (err) {
       setStatus(err.message || "Error saving changes.", true);
     } finally {
@@ -347,11 +423,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const updated = await sendOverridePatch({
-        clear_keys: ["title", "designer", "pattern_note", "color_labels", "supplies"],
+        clear_keys: ["title", "designer", "pattern_note", "color_labels", "supplies", "tutorials"],
       });
       applyLiveDomUpdates(updated);
       setStatus("Overrides reset to parsed pattern.");
       closeModal();
+      window.location.reload();
     } catch (err) {
       setStatus(err.message || "Could not reset overrides.", true);
     } finally {

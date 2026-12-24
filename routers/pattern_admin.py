@@ -45,14 +45,21 @@ class SupplyOverrideItem(BaseModel):
     unit: str | None = Field(default=None, max_length=32)
 
 
+class TutorialOverrideItem(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    url: str = Field(..., min_length=1, max_length=2048)
+    start_sec: int | None = Field(default=None, ge=0, le=86400)
+
+
 class PatternAdminOverrideRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     designer: str | None = Field(default=None, max_length=255)
     pattern_note: str | None = None
     color_labels: dict[str, str | dict[str, Any]] | None = None
     supplies: list[SupplyOverrideItem] | None = None
+    tutorials: list[TutorialOverrideItem] | None = None
     clear_keys: list[
-        Literal["title", "designer", "pattern_note", "color_labels", "supplies"]
+        Literal["title", "designer", "pattern_note", "color_labels", "supplies", "tutorials"]
     ] = Field(default_factory=list)
 
 
@@ -63,6 +70,7 @@ class PatternAdminOverrideResponse(BaseModel):
     pattern_note: str | None
     colors: list[dict[str, Any]]
     supplies: list[dict[str, Any]]
+    tutorials: list[dict[str, Any]]
     admin_overrides: dict[str, Any]
     updated_by_admin_id: int | None
     updated_at: datetime
@@ -182,6 +190,21 @@ async def update_pattern_admin_overrides(
     if payload.supplies is not None:
         overrides["supplies"] = [item.model_dump() for item in payload.supplies]
 
+    if payload.tutorials is not None:
+        cleaned_tutorials = [
+            {
+                "title": item.title.strip(),
+                "url": item.url.strip(),
+                **({"start_sec": item.start_sec} if item.start_sec is not None else {}),
+            }
+            for item in payload.tutorials
+            if item.url.strip()
+        ]
+        if cleaned_tutorials:
+            overrides["tutorials"] = cleaned_tutorials
+        else:
+            overrides.pop("tutorials", None)
+
     now_utc = datetime.now(timezone.utc)
     pattern.admin_overrides = overrides
     _touch_pattern_admin_metadata(pattern, admin_customer.id, now_utc)
@@ -190,6 +213,12 @@ async def update_pattern_admin_overrides(
     await db.commit()
     await db.refresh(pattern)
 
+    effective_tutorials = (
+        getattr(pattern, "effective_tutorials", None)
+        or (pattern.admin_overrides or {}).get("tutorials")
+        or []
+    )
+
     return PatternAdminOverrideResponse(
         pattern_id=pattern.id,
         title=pattern.effective_title,
@@ -197,6 +226,7 @@ async def update_pattern_admin_overrides(
         pattern_note=pattern.effective_pattern_note,
         colors=pattern.effective_colors,
         supplies=pattern.effective_supplies,
+        tutorials=list(effective_tutorials),
         admin_overrides=pattern.admin_overrides,
         updated_by_admin_id=pattern.updated_by_admin_id,
         updated_at=getattr(pattern, "updated_at", None) or now_utc,
