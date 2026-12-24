@@ -1,7 +1,8 @@
 import re
-from fpdf import FPDF
 from copy import deepcopy
 from typing import Any
+
+from fpdf import FPDF
 
 
 def _hex_to_rgb(hex_str: str | None, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -32,6 +33,19 @@ def _safe_text(text: str) -> str:
     )
 
 
+def _set_attr_or_key(obj: Any, attr: str, value: Any) -> None:
+    if isinstance(obj, dict):
+        obj[attr] = value
+    elif hasattr(obj, attr):
+        setattr(obj, attr, value)
+
+
+def _get_attr_or_key(obj: Any, attr: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(attr, default)
+    return getattr(obj, attr, default)
+
+
 def render_customized_pattern_pdf(pattern, config) -> bytes:
     pdf = FPDF(orientation="P", unit="mm", format="Letter")
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -39,25 +53,30 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
 
     # Build color lookup (including aliases)
     color_map = {}
-    for c in getattr(pattern, "colors", None) or []:
-        color_map[c.name.lower()] = c
-        if getattr(c, "display_name", None):
-            color_map[c.display_name.lower()] = c
-        for alias in getattr(c, "aliases", None) or []:
-            color_map[alias.lower()] = c
+    for c in _get_attr_or_key(pattern, "colors") or []:
+        c_name = (_get_attr_or_key(c, "name") or "").lower()
+        if c_name:
+            color_map[c_name] = c
+        display_name = _get_attr_or_key(c, "display_name")
+        if display_name:
+            color_map[display_name.lower()] = c
+        for alias in _get_attr_or_key(c, "aliases") or []:
+            color_map[str(alias).lower()] = c
 
     # Title & Config Summary
     pdf.set_font("Helvetica", "B", 18)
     pdf.set_text_color(31, 41, 55)
-    pdf.cell(0, 9, _safe_text(pattern.title), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 9, _safe_text(_get_attr_or_key(pattern, "title") or "Pattern"), new_x="LMARGIN", new_y="NEXT")
 
     meta_parts = []
-    if getattr(pattern, "designer", None):
-        meta_parts.append(f"Designer: {pattern.designer}")
+    designer = _get_attr_or_key(pattern, "designer")
+    if designer:
+        meta_parts.append(f"Designer: {designer}")
     meta_parts.append(f"Terms: {config.terminology.value}")
     meta_parts.append(f"Handedness: {config.handedness.capitalize()}")
-    if getattr(pattern, "scaling_summary", None):
-        meta_parts.append(pattern.scaling_summary)
+    scaling_summary = _get_attr_or_key(pattern, "scaling_summary")
+    if scaling_summary:
+        meta_parts.append(scaling_summary)
 
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(75, 85, 99)
@@ -70,18 +89,26 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
     pdf.cell(0, 7, "Scaled Supplies", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(1)
 
-    for s in pattern.supplies:
+    for s in _get_attr_or_key(pattern, "supplies") or []:
         pdf.set_x(pdf.l_margin)
-        if s.item_type == "yarn":
+        item_type = _get_attr_or_key(s, "item_type")
+        s_name = _get_attr_or_key(s, "name") or ""
+        color_code = _get_attr_or_key(s, "color_code")
+        pill_color = _get_attr_or_key(s, "pill_color")
+        yarn_weight = _get_attr_or_key(s, "yarn_weight")
+        scaled_qty = _get_attr_or_key(s, "scaled_quantity")
+        unit = _get_attr_or_key(s, "unit")
+
+        if item_type == "yarn":
             c = (
-                color_map.get((s.color_code or "").lower())
-                or color_map.get((s.pill_color or "").lower())
-                or color_map.get((s.name or "").lower())
+                color_map.get((color_code or "").lower())
+                or color_map.get((pill_color or "").lower())
+                or color_map.get(s_name.lower())
             )
-            pill_label = c.name if c else (s.pill_color or "")
+            pill_label = (_get_attr_or_key(c, "name") if c else None) or (pill_color or "")
             if pill_label:
-                bg = _hex_to_rgb(c.bg_hex if c else None, (229, 231, 235))
-                fg = _hex_to_rgb(c.text_hex if c else None, (17, 24, 39))
+                bg = _hex_to_rgb(_get_attr_or_key(c, "bg_hex") if c else None, (229, 231, 235))
+                fg = _hex_to_rgb(_get_attr_or_key(c, "text_hex") if c else None, (17, 24, 39))
                 pdf.set_fill_color(*bg)
                 pdf.set_text_color(*fg)
                 pdf.set_font("Helvetica", "B", 8.5)
@@ -91,35 +118,36 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
 
             pdf.set_text_color(31, 41, 55)
             pdf.set_font("Helvetica", "B", 9.5)
-            line = s.name
-            if s.color_code:
-                line += f" ({s.color_code})"
-            if s.yarn_weight:
-                line += f" [{s.yarn_weight}]"
-            if s.scaled_quantity is not None:
-                line += f" - {s.scaled_quantity:g} {s.unit or 'skeins'}"
+            line = s_name
+            if color_code:
+                line += f" ({color_code})"
+            if yarn_weight:
+                line += f" [{yarn_weight}]"
+            if scaled_qty is not None:
+                line += f" - {float(scaled_qty):g} {unit or 'skeins'}"
             pdf.cell(0, 5.5, _safe_text(line), new_x="LMARGIN", new_y="NEXT")
             pdf.ln(1)
 
-        elif s.item_type == "hook":
+        elif item_type == "hook":
             pdf.set_text_color(31, 41, 55)
             pdf.set_font("Helvetica", "B", 9.5)
-            qty = f" - {s.scaled_quantity:g} {s.unit or 'mm'}" if s.scaled_quantity is not None else ""
+            qty = f" - {float(scaled_qty):g} {unit or 'mm'}" if scaled_qty is not None else ""
             pdf.cell(0, 5.5, _safe_text(f"Crochet Hook{qty}"), new_x="LMARGIN", new_y="NEXT")
             pdf.ln(1)
         else:
             pdf.set_text_color(31, 41, 55)
             pdf.set_font("Helvetica", "", 9.5)
-            qty = f" - {s.scaled_quantity:g} {s.unit}" if (s.scaled_quantity is not None and s.unit and s.unit != "pcs") else ""
-            pdf.cell(0, 5.5, _safe_text(f"{s.name}{qty}"), new_x="LMARGIN", new_y="NEXT")
+            qty = f" - {float(scaled_qty):g} {unit}" if (scaled_qty is not None and unit and unit != "pcs") else ""
+            pdf.cell(0, 5.5, _safe_text(f"{s_name}{qty}"), new_x="LMARGIN", new_y="NEXT")
             pdf.ln(1)
 
     pdf.ln(3)
 
     # Pattern Note Box
-    note_text = getattr(pattern, "pattern_note", None) or (
-        f"Unless otherwise specified, all stitches are worked in {pattern.default_stitch}."
-        if getattr(pattern, "default_stitch", None)
+    default_stitch = _get_attr_or_key(pattern, "default_stitch")
+    note_text = _get_attr_or_key(pattern, "pattern_note") or (
+        f"Unless otherwise specified, all stitches are worked in {default_stitch}."
+        if default_stitch
         else None
     )
     if note_text:
@@ -132,8 +160,10 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
 
     # Sections & Rows
     def _format_tok(tok) -> str:
-        st_name = f"{tok.loop.value} {tok.code.value}" if tok.loop.value != "both" else tok.code.value
-        is_default = pattern.default_stitch and (st_name.lower() == pattern.default_stitch.lower())
+        loop_val = tok.loop.value if hasattr(tok.loop, "value") else str(tok.loop)
+        code_val = tok.code.value if hasattr(tok.code, "value") else str(tok.code)
+        st_name = f"{loop_val} {code_val}" if loop_val != "both" else code_val
+        is_default = default_stitch and (st_name.lower() == str(default_stitch).lower())
         parts = [str(tok.count)]
         if tok.color:
             parts.append(tok.color)
@@ -141,17 +171,20 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
             parts.append(f"({st_name})")
         return " ".join(parts)
 
-    for sec in pattern.sections:
+    for sec in _get_attr_or_key(pattern, "sections") or []:
         pdf.set_font("Helvetica", "B", 13)
         pdf.set_text_color(31, 41, 55)
-        sec_title = f"{sec.name} (Make {sec.make_quantity})" if sec.make_quantity > 1 else sec.name
+        make_qty = _get_attr_or_key(sec, "make_quantity", 1) or 1
+        sec_name = _get_attr_or_key(sec, "name") or "Section"
+        sec_title = f"{sec_name} (Make {make_qty})" if make_qty > 1 else sec_name
         pdf.cell(0, 7, _safe_text(sec_title), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(1)
 
-        for row in sec.rows:
-            if row.tokens:
+        for row in _get_attr_or_key(sec, "rows") or []:
+            row_tokens = _get_attr_or_key(row, "tokens")
+            if row_tokens:
                 chunks = []
-                for tok in row.tokens:
+                for tok in row_tokens:
                     if tok.kind == "stitch":
                         chunks.append(_format_tok(tok))
                     elif tok.kind == "repeat":
@@ -159,14 +192,16 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
                         chunks.append(f"[{inner}] x {tok.times}")
                 body = ", ".join(chunks)
             else:
-                body = row.instruction_text or ""
+                body = _get_attr_or_key(row, "instruction_text") or ""
 
-            if row.expected_stitch_count is not None:
-                body += f" ({row.expected_stitch_count})"
+            expected_count = _get_attr_or_key(row, "expected_stitch_count")
+            if expected_count is not None:
+                body += f" ({expected_count})"
 
             pdf.set_font("Helvetica", "B", 9)
             pdf.set_text_color(17, 24, 39)
-            pdf.cell(26, 5, _safe_text(f"[ ] {row.row_label}:"))
+            row_label = _get_attr_or_key(row, "row_label") or ""
+            pdf.cell(26, 5, _safe_text(f"[ ] {row_label}:"))
 
             pdf.set_font("Helvetica", "", 9)
             pdf.set_text_color(55, 65, 81)
@@ -174,19 +209,6 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
             pdf.ln(1)
 
     return bytes(pdf.output())
-
-
-def _set_attr_or_key(obj: Any, attr: str, value: Any) -> None:
-    if isinstance(obj, dict):
-        obj[attr] = value
-    elif hasattr(obj, attr):
-        setattr(obj, attr, value)
-
-
-def _get_attr_or_key(obj: Any, attr: str, default: Any = None) -> Any:
-    if isinstance(obj, dict):
-        return obj.get(attr, default)
-    return getattr(obj, attr, default)
 
 
 def apply_admin_overrides_to_compiled(compiled: Any, db_pattern: Any) -> Any:
@@ -243,7 +265,6 @@ def apply_admin_overrides_to_compiled(compiled: Any, db_pattern: Any) -> Any:
                 if eff.get("text_hex") and hasattr(c, "text_hex"):
                     setattr(c, "text_hex", eff["text_hex"])
 
-            # Also support direct string label overrides keyed by original color name
             raw_lbl = color_labels_override.get(orig_name) or color_labels_override.get(key)
             if isinstance(raw_lbl, str) and raw_lbl.strip():
                 if isinstance(c, dict):
@@ -258,45 +279,65 @@ def apply_admin_overrides_to_compiled(compiled: Any, db_pattern: Any) -> Any:
     # 3. Supplies (if admin overrode supplies, map to compiled supply shape while preserving scaled_quantity)
     if "supplies" in overrides and isinstance(overrides["supplies"], list):
         existing_supplies = _get_attr_or_key(target, "supplies") or []
+        existing_by_id = {
+            _get_attr_or_key(s, "id"): s
+            for s in existing_supplies
+            if _get_attr_or_key(s, "id") is not None
+        }
         sample_supply = existing_supplies[0] if existing_supplies else None
-        is_dataclass_or_obj = sample_supply is not None and not isinstance(sample_supply, dict)
-        supply_cls = type(sample_supply) if is_dataclass_or_obj else None
+        supply_cls = (
+            type(sample_supply)
+            if sample_supply is not None and not isinstance(sample_supply, dict)
+            else None
+        )
 
         rebuilt_supplies = []
         for idx, item in enumerate(overrides["supplies"]):
-            # Keep scaled_quantity if present on matching item or fallback to admin quantity
-            matched_scaled_qty = None
-            if idx < len(existing_supplies):
-                matched_scaled_qty = _get_attr_or_key(existing_supplies[idx], "scaled_quantity")
+            matched = existing_by_id.get(item.get("id"))
+            if matched is None and idx < len(existing_supplies):
+                matched = existing_supplies[idx]
+
+            matched_scaled_qty = (
+                _get_attr_or_key(matched, "scaled_quantity") if matched is not None else None
+            )
             qty_val = item.get("quantity")
             scaled_qty = matched_scaled_qty if matched_scaled_qty is not None else qty_val
 
             payload = {
                 "id": item.get("id") or f"override-{idx}",
-                "item_type": item.get("item_type") or "yarn",
-                "name": item.get("name") or "",
-                "color_code": item.get("color_code"),
-                "pill_color": item.get("pill_color"),
-                "yarn_weight": item.get("yarn_weight"),
+                "item_type": item.get("item_type")
+                or _get_attr_or_key(matched, "item_type")
+                or "yarn",
+                "name": item.get("name") or _get_attr_or_key(matched, "name") or "",
+                "color_code": item.get("color_code")
+                if "color_code" in item
+                else _get_attr_or_key(matched, "color_code"),
+                "pill_color": item.get("pill_color")
+                if "pill_color" in item
+                else _get_attr_or_key(matched, "pill_color"),
+                "yarn_weight": item.get("yarn_weight")
+                if "yarn_weight" in item
+                else _get_attr_or_key(matched, "yarn_weight"),
+                "original_quantity": item.get("original_quantity")
+                if item.get("original_quantity") is not None
+                else (_get_attr_or_key(matched, "original_quantity") or qty_val or 0),
                 "quantity": qty_val,
-                "scaled_quantity": scaled_qty,
-                "unit": item.get("unit"),
+                "scaled_quantity": scaled_qty if scaled_qty is not None else 0,
+                "unit": item.get("unit") or _get_attr_or_key(matched, "unit") or "skeins",
             }
 
             if supply_cls is not None:
+                model_fields = getattr(supply_cls, "model_fields", None)
+                dataclass_fields = getattr(supply_cls, "__dataclass_fields__", None)
+                allowed_keys = set(model_fields or dataclass_fields or payload.keys())
+                filtered = {k: v for k, v in payload.items() if k in allowed_keys}
+
                 try:
-                    # Filter kwargs to fields accepted by the compiled supply model/dataclass
-                    valid_fields = getattr(supply_cls, "__dataclass_fields__", None)
-                    if valid_fields:
-                        filtered = {k: v for k, v in payload.items() if k in valid_fields}
-                        rebuilt_supplies.append(supply_cls(**filtered))
+                    if hasattr(supply_cls, "model_validate"):
+                        rebuilt_supplies.append(supply_cls.model_validate(filtered))
                     else:
-                        obj = supply_cls()
-                        for k, v in payload.items():
-                            if hasattr(obj, k):
-                                setattr(obj, k, v)
-                        rebuilt_supplies.append(obj)
-                except TypeError:
+                        rebuilt_supplies.append(supply_cls(**filtered))
+                except Exception:
                     rebuilt_supplies.append(payload)
             else:
                 rebuilt_supplies.append(payload)

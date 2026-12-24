@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import os
@@ -107,10 +108,18 @@ class PhotoStorageBackend(Protocol):
     def put_private_object(self, storage_key: str, data: bytes, content_type: str) -> None: ...
     def generate_read_url(self, storage_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str: ...
     def delete_object(self, storage_key: str) -> None: ...
+    async def upload_bytes(
+        self,
+        key: str,
+        data: bytes,
+        *,
+        content_type: str = "application/octet-stream",
+    ) -> str: ...
+    async def download_bytes(self, key: str) -> bytes: ...
 
 
 class S3PrivatePhotoStorage:
-    """Stores photos in a private Cloudflare R2 / S3 bucket and mints presigned URLs."""
+    """Stores photos and private files in a Cloudflare R2 / S3 bucket and mints presigned URLs."""
 
     def __init__(
         self,
@@ -158,6 +167,50 @@ class S3PrivatePhotoStorage:
             if code not in {"NoSuchKey", "404"}:
                 logger.warning("Failed to delete R2 object %s: %s", storage_key, exc)
 
+    async def upload_bytes(
+        self,
+        key: str,
+        data: bytes,
+        *,
+        content_type: str = "application/octet-stream",
+    ) -> str:
+        object_key = key.lstrip("/")
+
+        def _put() -> None:
+            extra_args: dict[str, str] = {
+                "Bucket": self.bucket,
+                "Key": object_key,
+                "Body": data,
+                "ContentType": content_type,
+                "CacheControl": "private, max-age=300",
+            }
+            if content_type == "application/pdf":
+                filename = object_key.rsplit("/", 1)[-1]
+                extra_args["ContentDisposition"] = f'attachment; filename="{filename}"'
+            self.client.put_object(**extra_args)
+
+        await asyncio.to_thread(_put)
+        return object_key
+
+    async def download_bytes(self, key: str) -> bytes:
+        object_key = key.lstrip("/")
+
+        def _get() -> bytes:
+            resp = self.client.get_object(Bucket=self.bucket, Key=object_key)
+            body = resp["Body"]
+            try:
+                return body.read()
+            finally:
+                body.close()
+
+        try:
+            return await asyncio.to_thread(_get)
+        except ClientError as exc:
+            code = (exc.response.get("Error") or {}).get("Code", "")
+            if code in {"NoSuchKey", "404"}:
+                raise FileNotFoundError(f"Object not found in R2: {object_key}") from exc
+            raise
+
 
 class LocalDevPhotoStorage:
     """Local fallback when R2/S3 bucket env vars are not configured."""
@@ -167,7 +220,7 @@ class LocalDevPhotoStorage:
         self.base_path.mkdir(parents=True, exist_ok=True)
 
     def _resolve_safe(self, storage_key: str) -> Path:
-        candidate = (self.base_path / storage_key).resolve()
+        candidate = (self.base_path / storage_key.lstrip("/")).resolve()
         if not candidate.is_relative_to(self.base_path.resolve()):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid storage key")
         return candidate
@@ -184,6 +237,26 @@ class LocalDevPhotoStorage:
         dest = self._resolve_safe(storage_key)
         if dest.exists():
             dest.unlink()
+
+    async def upload_bytes(
+        self,
+        key: str,
+        data: bytes,
+        *,
+        content_type: str = "application/octet-stream",
+    ) -> str:
+        rel_key = key.lstrip("/")
+        dest = self._resolve_safe(rel_key)
+        await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(dest.write_bytes, data)
+        return rel_key
+
+    async def download_bytes(self, key: str) -> bytes:
+        rel_key = key.lstrip("/")
+        dest = self._resolve_safe(rel_key)
+        if not dest.exists():
+            raise FileNotFoundError(f"File not found: {rel_key}")
+        return await asyncio.to_thread(dest.read_bytes)
 
 
 def build_photo_storage_key(pattern_id: uuid.UUID, customer_id: int) -> str:

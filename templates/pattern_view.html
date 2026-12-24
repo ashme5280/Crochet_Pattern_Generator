@@ -234,14 +234,39 @@
       </details>
 
       <div class="btn-row">
-        <button type="submit">Update Pattern</button>
-        <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
-                style="background: #059669;">
-          Download Printable PDF
-        </button>
-        <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
-      </div>
-    </form>
+              <button type="submit">Update Pattern</button>
+              <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
+                      style="background: #059669;">
+                Download Printable PDF
+              </button>
+              {% if has_original_pdf %}
+                <a href="/patterns/{{ pattern_id }}/original-pdf"
+                   class="toolbar-btn secondary"
+                   style="text-decoration: none;">
+                  Download Original PDF
+                </a>
+              {% endif %}
+              <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
+            </div>
+          </form>
+
+          {% if is_admin %}
+            <form action="/patterns/upload"
+                  method="post"
+                  enctype="multipart/form-data"
+                  style="display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem;">
+              <input type="hidden" name="pattern_id" value="{{ pattern_id }}" />
+              <input type="hidden" name="refresh" value="true" />
+              <label class="toolbar-btn secondary" style="cursor: pointer; margin: 0;">
+                Upload Original PDF
+                <input type="file"
+                       name="file"
+                       accept=".pdf,application/pdf"
+                       style="display: none;"
+                       onchange="if (this.files.length) this.form.submit();" />
+              </label>
+            </form>
+          {% endif %}
   </div>
 
   <div class="card">

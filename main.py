@@ -217,14 +217,11 @@ async def index(
         req_tag = (p.required_tier or "").strip().lower()
 
         if not req_tag:
-            # Free pattern: everyone
             accessible_pattern_ids.add(p.id)
         elif req_tag.startswith("sku-"):
-            # Purchased SKU: only if customer actually owns this tag (even in Member preview)
             if req_tag in customer_tags:
                 accessible_pattern_ids.add(p.id)
         elif view_as in ("member", "admin"):
-            # Member-tier pattern (e.g., the-knotty-club)
             if is_member or view_as == "member":
                 accessible_pattern_ids.add(p.id)
 
@@ -249,10 +246,12 @@ async def upload_pattern(
     file: UploadFile = File(...),
     refresh: bool = Form(False),
     required_tier: str | None = Form(None),
+    pattern_id: uuid.UUID | None = Form(None),
     customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Admin-only: Parse PDF via SHA-256 disk cache + LLM/hybrid parser and publish to catalog."""
+    """Admin-only: Parse PDF via SHA-256 disk cache + LLM/hybrid parser, store original PDF, and publish/update."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Please upload a valid .pdf file.")
 
@@ -265,11 +264,39 @@ async def upload_pattern(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if pattern_id is not None:
+        result = await db.execute(select(Pattern).where(Pattern.id == pattern_id))
+        db_pattern = result.scalar_one_or_none()
+        if db_pattern is None:
+            raise HTTPException(status_code=404, detail="Pattern not found.")
+
+        pdf_key = f"patterns/{pattern_id}/original.pdf"
+        if hasattr(storage, "upload_bytes"):
+            await storage.upload_bytes(pdf_key, pdf_bytes, content_type="application/pdf")
+
+        if hasattr(db_pattern, "original_pdf_key"):
+            db_pattern.original_pdf_key = pdf_key
+        db_pattern.source_filename = file.filename
+        if required_tier is not None and required_tier.strip():
+            db_pattern.required_tier = required_tier.strip()
+
+        await db.commit()
+        await db.refresh(db_pattern)
+        return RedirectResponse(url=f"/patterns/{db_pattern.id}", status_code=303)
+
     db_pattern = build_pattern_orm(parsed_doc, source_filename=file.filename)
     db_pattern.is_published = True
     db_pattern.required_tier = (required_tier or "").strip() or None
 
     db.add(db_pattern)
+    await db.flush()
+
+    pdf_key = f"patterns/{db_pattern.id}/original.pdf"
+    if hasattr(storage, "upload_bytes"):
+        await storage.upload_bytes(pdf_key, pdf_bytes, content_type="application/pdf")
+    if hasattr(db_pattern, "original_pdf_key"):
+        db_pattern.original_pdf_key = pdf_key
+
     await db.commit()
     await db.refresh(db_pattern)
 
@@ -322,6 +349,7 @@ async def view_pattern(
         for key in gallery_keys
     ]
 
+    original_pdf_key = getattr(db_pattern, "original_pdf_key", None)
     view_ctx = await get_view_context(request, customer)
 
     return templates.TemplateResponse(
@@ -336,6 +364,7 @@ async def view_pattern(
             "view_as": view_ctx["view_as"],
             "effective_is_member": view_ctx["effective_is_member"],
             "is_admin": view_ctx["effective_is_admin"],
+            "has_original_pdf": bool(original_pdf_key),
             "effective_title": db_pattern.effective_title,
             "effective_designer": db_pattern.effective_designer or "Unknown",
             "effective_pattern_note": db_pattern.effective_pattern_note or "",
@@ -389,6 +418,34 @@ async def download_pattern_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@app.get("/patterns/{pattern_id}/original-pdf")
+async def download_original_pattern_pdf(
+    pattern_id: uuid.UUID,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    """Download the admin-uploaded original PDF for patterns the user can access."""
+    db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    pdf_key = getattr(db_pattern, "original_pdf_key", None)
+    if not pdf_key:
+        raise HTTPException(status_code=404, detail="No original PDF has been uploaded for this pattern.")
+
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", db_pattern.title or "pattern").strip("_") or "pattern"
+    filename = f"{safe_slug}_original.pdf"
+
+    if hasattr(storage, "download_bytes"):
+        pdf_bytes = await storage.download_bytes(pdf_key)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    pdf_url = storage.generate_read_url(pdf_key)
+    return RedirectResponse(url=pdf_url, status_code=307)
 
 
 @app.post("/api/patterns/{pattern_id}/compile")
