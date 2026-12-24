@@ -657,3 +657,64 @@ async def require_active_member(
             detail="Active ashme5280 membership required.",
         )
     return customer
+
+
+@router.post("/api/admin/refresh-tags")
+async def refresh_admin_tags(
+    request: Request,
+    redirect_to: str = Form("/"),
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    from routers.proxy_guards import _is_shopify_app_proxy_request
+
+    if _is_shopify_app_proxy_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin endpoints cannot be accessed via Shopify App Proxy.",
+        )
+
+    if not is_admin_customer(customer):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the site admin can force-refresh tags.",
+        )
+
+    now = datetime.now(timezone.utc)
+    try:
+        is_member, tier_tag, customer_tags = await check_appstle_membership(
+            customer.shopify_customer_gid
+        )
+    except Exception as exc:
+        logger.exception("Manual tag refresh failed for %s", customer.shopify_customer_gid)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch tags from Shopify Admin API: {exc}",
+        )
+
+    customer.is_active_member = is_member
+    customer.membership_tier = tier_tag
+    customer.membership_checked_at = now
+    await db.commit()
+    await db.refresh(customer)
+
+    sessions_updated = await sync_customer_redis_sessions(
+        customer_gid=customer.shopify_customer_gid,
+        is_active_member=is_member,
+        membership_tier=tier_tag,
+        tags=customer_tags,
+    )
+
+    # If called from a browser form (HTML/form), redirect back; if called via fetch/curl JSON, return details
+    accept = (request.headers.get("accept") or "").lower()
+    if "application/json" in accept and request.headers.get("content-type", "").startswith("application/json"):
+        return {
+            "ok": True,
+            "customer_gid": customer.shopify_customer_gid,
+            "is_active_member": is_member,
+            "membership_tier": tier_tag,
+            "tags": customer_tags,
+            "sessions_updated": sessions_updated,
+        }
+
+    return RedirectResponse(sanitize_redirect_target(redirect_to), status_code=303)
