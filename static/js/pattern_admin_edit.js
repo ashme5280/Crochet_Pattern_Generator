@@ -155,26 +155,49 @@ document.addEventListener("DOMContentLoaded", () => {
     suppliesList.innerHTML = supplies.map((s) => buildSupplyRowHtml(s)).join("");
   }
 
+  function extractPreviewId(rawUrl) {
+    const m = String(rawUrl || "").match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : "";
+  }
+
   function buildTutorialRowHtml(tutorial = {}) {
     const title = tutorial.title || "";
     const url =
       tutorial.url ||
       tutorial.youtube_url ||
       (tutorial.youtube_id ? `https://www.youtube.com/watch?v=${tutorial.youtube_id}` : "");
+    const hidden = Boolean(tutorial.hidden);
+    const startSec =
+      tutorial.start_sec !== undefined && tutorial.start_sec !== null
+        ? tutorial.start_sec
+        : "";
+    const vidId = tutorial.youtube_id || extractPreviewId(url);
 
     return `
       <div class="admin-tutorial-row"
-           style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(200px,1.6fr) auto;gap:0.4rem;align-items:center;background:#f9fafb;padding:0.45rem;border-radius:6px;border:1px solid #e5e7eb;">
+           data-start-sec="${escapeAttr(startSec)}"
+           style="display:grid;grid-template-columns:auto minmax(130px,1fr) minmax(170px,1.4fr) auto auto;gap:0.4rem;align-items:center;background:${hidden ? "#fef3c7" : "#f9fafb"};padding:0.45rem;border-radius:6px;border:1px solid #e5e7eb;">
+        <div style="display:flex;flex-direction:column;gap:2px;">
+          <button type="button" class="js-move-tutorial-up" title="Move up" style="padding:0.1rem 0.35rem;font-size:0.75rem;line-height:1;">↑</button>
+          <button type="button" class="js-move-tutorial-down" title="Move down" style="padding:0.1rem 0.35rem;font-size:0.75rem;line-height:1;">↓</button>
+        </div>
         <input type="text"
                class="js-tutorial-title"
                value="${escapeAttr(title)}"
-               placeholder="Tutorial title (e.g. scblo Color Changes)"
+               placeholder="Tutorial title"
                style="padding:0.3rem 0.45rem;font-size:0.84rem;" />
-        <input type="url"
-               class="js-tutorial-url"
-               value="${escapeAttr(url)}"
-               placeholder="https://www.youtube.com/watch?v=..."
-               style="padding:0.3rem 0.45rem;font-size:0.84rem;" />
+        <div>
+          <input type="url"
+                 class="js-tutorial-url"
+                 value="${escapeAttr(url)}"
+                 placeholder="https://www.youtube.com/watch?v=..."
+                 style="width:100%;padding:0.3rem 0.45rem;font-size:0.84rem;" />
+          ${vidId ? `<a href="https://youtu.be/${escapeAttr(vidId)}" target="_blank" rel="noopener noreferrer" style="font-size:0.72rem;color:#2563eb;">ID: ${escapeAttr(vidId)} ↗</a>` : ""}
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:0.25rem;font-size:0.78rem;white-space:nowrap;">
+          <input type="checkbox" class="js-tutorial-hidden" ${hidden ? "checked" : ""} />
+          Hidden
+        </label>
         <button type="button"
                 class="js-remove-tutorial-btn"
                 title="Remove tutorial link"
@@ -184,6 +207,42 @@ document.addEventListener("DOMContentLoaded", () => {
       </div>
     `;
   }
+
+  function collectTutorialsFromForm() {
+    if (!tutorialsList) return [];
+    const rows = Array.from(tutorialsList.querySelectorAll(".admin-tutorial-row"));
+    return rows
+      .map((row, idx) => {
+        const url = row.querySelector(".js-tutorial-url")?.value?.trim() || "";
+        if (!url) return null;
+        const title = row.querySelector(".js-tutorial-title")?.value?.trim() || `Tutorial ${idx + 1}`;
+        const hidden = Boolean(row.querySelector(".js-tutorial-hidden")?.checked);
+        const rawStart = row.dataset.startSec;
+        const startSec =
+          rawStart !== undefined && rawStart !== "" && Number.isFinite(Number(rawStart))
+            ? Number(rawStart)
+            : undefined;
+        return {
+          title,
+          url,
+          hidden,
+          ...(startSec !== undefined ? { start_sec: startSec } : {}),
+        };
+      })
+      .filter(Boolean);
+  }
+
+  tutorialsList?.addEventListener("click", (e) => {
+    const row = e.target.closest(".admin-tutorial-row");
+    if (!row) return;
+    if (e.target.closest(".js-remove-tutorial-btn")) {
+      row.remove();
+    } else if (e.target.closest(".js-move-tutorial-up") && row.previousElementSibling) {
+      row.parentNode.insertBefore(row, row.previousElementSibling);
+    } else if (e.target.closest(".js-move-tutorial-down") && row.nextElementSibling) {
+      row.parentNode.insertBefore(row.nextElementSibling, row);
+    }
+  });
 
   function renderTutorialRows(tutorials) {
     if (!tutorialsList) return;
@@ -225,19 +284,6 @@ document.addEventListener("DOMContentLoaded", () => {
           quantity: Number.isFinite(parsedQty) ? parsedQty : null,
           unit,
         };
-      })
-      .filter(Boolean);
-  }
-
-  function collectTutorialsFromForm() {
-    if (!tutorialsList) return [];
-    const rows = Array.from(tutorialsList.querySelectorAll(".admin-tutorial-row"));
-    return rows
-      .map((row, idx) => {
-        const url = row.querySelector(".js-tutorial-url")?.value?.trim() || "";
-        if (!url) return null;
-        const title = row.querySelector(".js-tutorial-title")?.value?.trim() || `Tutorial ${idx + 1}`;
-        return { title, url };
       })
       .filter(Boolean);
   }
@@ -358,12 +404,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const emptyMsg = tutorialsList.querySelector("p");
     if (emptyMsg) emptyMsg.remove();
     tutorialsList.insertAdjacentHTML("beforeend", buildTutorialRowHtml({ title: "", url: "" }));
-  });
-
-  tutorialsList?.addEventListener("click", (e) => {
-    const removeBtn = e.target.closest(".js-remove-tutorial-btn");
-    if (!removeBtn) return;
-    removeBtn.closest(".admin-tutorial-row")?.remove();
   });
 
   form.addEventListener("submit", async (e) => {

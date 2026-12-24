@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import json
 import logging
 import os
 import re
@@ -146,9 +147,33 @@ def _normalize_tutorials(raw_tutorials: object) -> list[dict[str, object]]:
                 "url": str(item.get("url") or f"https://www.youtube.com/watch?v={vid_id}").strip(),
                 "youtube_id": vid_id,
                 "start_sec": start_sec,
+                "hidden": bool(item.get("hidden", False)),
             }
         )
     return normalized
+
+
+async def _get_library_tutorial() -> dict[str, object] | None:
+    raw_lib = await redis.get("site:library_tutorial")
+    lib_cfg: dict[str, object] = {}
+    if raw_lib:
+        try:
+            parsed = json.loads(raw_lib)
+            if isinstance(parsed, dict):
+                lib_cfg = parsed
+        except Exception:
+            lib_cfg = {}
+
+    lib_url = (str(lib_cfg.get("url") or "") or os.environ.get("LIBRARY_TUTORIAL_URL") or "").strip()
+    lib_vid_id, lib_start_sec = extract_youtube_video_id(lib_url)
+    if lib_vid_id and not bool(lib_cfg.get("hidden", False)):
+        return {
+            "title": (str(lib_cfg.get("title") or "How to Use the Pattern Customizer")).strip(),
+            "url": lib_url,
+            "youtube_id": lib_vid_id,
+            "start_sec": lib_start_sec,
+        }
+    return None
 
 
 def _optional_float(val: str | None) -> float | None:
@@ -217,6 +242,8 @@ async def index(
     db: AsyncSession = Depends(get_db),
 ):
     """Show sign-in landing if logged out, or list published catalog patterns (all patterns for Admin)."""
+    library_tutorial = await _get_library_tutorial()
+
     if customer is None:
         return templates.TemplateResponse(
             request=request,
@@ -230,6 +257,7 @@ async def index(
                 "effective_is_member": False,
                 "is_admin": False,
                 "pending_photo_count": 0,
+                "library_tutorial": library_tutorial,
             },
         )
 
@@ -293,6 +321,7 @@ async def index(
             "effective_is_member": view_ctx["effective_is_member"],
             "is_admin": effective_admin,
             "pending_photo_count": pending_photo_count,
+            "library_tutorial": library_tutorial,
         },
     )
 
@@ -419,7 +448,8 @@ async def view_pattern(
         or getattr(db_pattern, "tutorials", None)
         or []
     )
-    normalized_tutorials = _normalize_tutorials(raw_tutorials)
+    all_tutorials = _normalize_tutorials(raw_tutorials)
+    visible_tutorials = [t for t in all_tutorials if not t.get("hidden")]
 
     view_ctx = await get_view_context(request, customer)
 
@@ -441,10 +471,12 @@ async def view_pattern(
             "effective_pattern_note": db_pattern.effective_pattern_note or "",
             "effective_colors": db_pattern.effective_colors,
             "effective_supplies": db_pattern.effective_supplies,
-            "effective_tutorials": normalized_tutorials,
-            "pattern_tutorials": normalized_tutorials,
             "profile_photo_url": profile_photo_url,
             "pattern_gallery_photos": pattern_gallery_photos,
+            "effective_tutorials": all_tutorials,
+            "pattern_tutorials": visible_tutorials,
+            "all_tutorials": all_tutorials,
+            "visible_tutorials": visible_tutorials,
         },
     )
 

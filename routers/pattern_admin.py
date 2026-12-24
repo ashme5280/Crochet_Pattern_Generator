@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -14,7 +15,7 @@ from database import get_db
 from models.customer import ModerationStatus, PhotoVisibility, ProgressPhoto, ShopifyCustomer
 from models.pattern import Pattern
 from routers.proxy_guards import require_direct_admin
-from routers.shopify_auth import is_admin_customer
+from routers.shopify_auth import is_admin_customer, redis
 from services.progress_photo_storage import (
     PhotoStorageBackend,
     build_photo_storage_key,
@@ -33,6 +34,8 @@ media_router = APIRouter(
 )
 audit_logger = logging.getLogger("ashme5280.admin_audit")
 
+LIBRARY_TUTORIAL_REDIS_KEY = "site:library_tutorial"
+
 
 class SupplyOverrideItem(BaseModel):
     id: str | None = None
@@ -49,6 +52,7 @@ class TutorialOverrideItem(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     url: str = Field(..., min_length=1, max_length=2048)
     start_sec: int | None = Field(default=None, ge=0, le=86400)
+    hidden: bool = False
 
 
 class PatternAdminOverrideRequest(BaseModel):
@@ -78,6 +82,23 @@ class PatternAdminOverrideResponse(BaseModel):
 
 class RemoveGalleryPhotoRequest(BaseModel):
     storage_key: str
+
+
+class LibraryTutorialRequest(BaseModel):
+    title: str = Field(default="How to Use the Pattern Customizer", max_length=255)
+    url: str = Field(default="", max_length=2048)
+    hidden: bool = False
+
+
+@router.put("/site/library-tutorial")
+async def update_library_tutorial(payload: LibraryTutorialRequest):
+    data = {
+        "title": (payload.title or "How to Use the Pattern Customizer").strip(),
+        "url": (payload.url or "").strip(),
+        "hidden": bool(payload.hidden),
+    }
+    await redis.set(LIBRARY_TUTORIAL_REDIS_KEY, json.dumps(data))
+    return data
 
 
 async def _get_pattern_or_404(
@@ -195,6 +216,7 @@ async def update_pattern_admin_overrides(
             {
                 "title": item.title.strip(),
                 "url": item.url.strip(),
+                "hidden": bool(item.hidden),
                 **({"start_sec": item.start_sec} if item.start_sec is not None else {}),
             }
             for item in payload.tutorials

@@ -406,7 +406,7 @@
         </div>
       </details>
 
-      {% set active_tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
+      {% set admin_tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
 
       {% if is_admin %}
         <div class="admin-toolbar" style="margin: 1rem 0; display: flex; gap: 0.5rem; align-items: center;">
@@ -470,7 +470,7 @@
         </dialog>
 
         <script id="admin-initial-data" type="application/json">
-          {{ {"colors": effective_colors, "supplies": effective_supplies, "tutorials": active_tutorials} | tojson }}
+          {{ {"colors": effective_colors, "supplies": effective_supplies, "tutorials": admin_tutorials} | tojson }}
         </script>
         <script src="{{ url_for('static', path='js/pattern_admin_edit.js') }}" defer></script>
       {% endif %}
@@ -525,7 +525,7 @@
     </div>
   {% endif %}
 
-  {% set tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
+  {% set tutorials = visible_tutorials if (visible_tutorials is defined) else (pattern_tutorials if (pattern_tutorials is defined) else []) %}
   {% if tutorials %}
     <details class="gauge-details" id="video-tutorials-details">
       <summary class="gauge-summary">
@@ -821,7 +821,8 @@
   </div>
 
   <script>
-    const PATTERN_ID = "{{ pattern_id }}";
+    const PATTERN_ID = window.PATTERN_ID || "{{ pattern_id }}";
+    window.PATTERN_ID = PATTERN_ID;
     let activeGalleryTarget = 'profile';
 
     async function uploadPatternMedia(target) {
