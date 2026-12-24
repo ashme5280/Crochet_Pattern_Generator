@@ -84,6 +84,11 @@ def normalize_shopify_customer_gid(raw_id: str | int) -> str:
     return f"gid://shopify/Customer/{cleaned}"
 
 
+def normalize_tags(tags: list[str]) -> list[str]:
+    """Return a sorted, deduplicated list of lowercase non-empty tag strings."""
+    return sorted({str(t).strip().lower() for t in tags if t and str(t).strip()})
+
+
 def match_appstle_tag(tags: list[str]) -> tuple[bool, str | None]:
     """Return (is_active_member, matched_tag) from a list of customer tag strings."""
     cleaned_tags = [t.strip() for t in tags if t and t.strip()]
@@ -119,9 +124,11 @@ async def sync_customer_redis_sessions(
     customer_gid: str,
     is_active_member: bool,
     membership_tier: str | None,
+    tags: list[str] | None = None,
 ) -> int:
-    """Update cached membership state across any active Redis sessions for this customer."""
+    """Update cached membership state and tags across any active Redis sessions for this customer."""
     updated_count = 0
+    normalized = normalize_tags(tags or []) if tags is not None else None
     async for key in redis.scan_iter(match="customer_session:*"):
         raw = await redis.get(key)
         if not raw:
@@ -135,6 +142,8 @@ async def sync_customer_redis_sessions(
             ttl = await redis.ttl(key)
             session_data["is_active_member"] = is_active_member
             session_data["membership_tier"] = membership_tier
+            if normalized is not None:
+                session_data["tags"] = normalized
             if ttl and ttl > 0:
                 await redis.setex(key, ttl, json.dumps(session_data))
             else:
@@ -202,9 +211,13 @@ async def get_shopify_admin_token(force_refresh: bool = False) -> str:
     )
 
 
-async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str | None]:
-    """Query Shopify Admin GraphQL API for Appstle-applied customer tags."""
-    admin_token = await get_shopify_admin_token()
+async def check_appstle_membership(
+    shopify_customer_gid: str,
+    *,
+    _retried: bool = False,
+) -> tuple[bool, str | None, list[str]]:
+    """Query Shopify Admin GraphQL API for Appstle membership and normalized customer tags."""
+    admin_token = await get_shopify_admin_token(force_refresh=_retried)
     normalized_gid = normalize_shopify_customer_gid(shopify_customer_gid)
     url = f"https://{get_shopify_store_domain()}/admin/api/2025-10/graphql.json"
     query = """
@@ -224,14 +237,17 @@ async def check_appstle_membership(shopify_customer_gid: str) -> tuple[bool, str
             },
             json={"query": query, "variables": {"id": normalized_gid}},
         )
-        if resp.status_code == 401:
+        if resp.status_code == 401 and not _retried:
             _TOKEN_CACHE["access_token"] = None
             _TOKEN_CACHE["expires_at"] = 0.0
+            return await check_appstle_membership(shopify_customer_gid, _retried=True)
         resp.raise_status_code()
         data = resp.json()
 
     customer_node = (data.get("data") or {}).get("customer") or {}
-    return match_appstle_tag(customer_node.get("tags") or [])
+    raw_tags = [str(t) for t in (customer_node.get("tags") or []) if t is not None]
+    is_member, tier_tag = match_appstle_tag(raw_tags)
+    return is_member, tier_tag, normalize_tags(raw_tags)
 
 
 @router.get("/auth/shopify/login")
@@ -274,8 +290,20 @@ async def shopify_callback(
     result = await db.execute(stmt)
     customer = result.scalar_one_or_none()
 
+    existing_session_tags: list[str] = []
+    old_sid = request.session.get("sid")
+    if old_sid:
+        old_raw = await redis.get(f"customer_session:{old_sid}")
+        if old_raw:
+            try:
+                old_data = json.loads(old_raw)
+                if isinstance(old_data, dict):
+                    existing_session_tags = normalize_tags(old_data.get("tags") or [])
+            except json.JSONDecodeError:
+                pass
+
     try:
-        is_member, tier_tag = await check_appstle_membership(customer_gid)
+        is_member, tier_tag, customer_tags = await check_appstle_membership(customer_gid)
         membership_checked_at = now
     except Exception:
         logger.exception("Failed to sync Appstle membership for %s", customer_gid)
@@ -284,6 +312,9 @@ async def shopify_callback(
         membership_checked_at = (
             customer.membership_checked_at if customer is not None else None
         )
+        customer_tags = existing_session_tags
+        if tier_tag:
+            customer_tags = normalize_tags(customer_tags + [tier_tag])
 
     if customer is None:
         customer = ShopifyCustomer(
@@ -309,7 +340,6 @@ async def shopify_callback(
     await db.commit()
     await db.refresh(customer)
 
-    old_sid = request.session.get("sid")
     if old_sid:
         await redis.delete(f"customer_session:{old_sid}")
 
@@ -322,6 +352,7 @@ async def shopify_callback(
             "customer_sub": customer_gid,
             "is_active_member": customer.is_active_member,
             "membership_tier": customer.membership_tier,
+            "tags": customer_tags,
             "view_as": "admin",
             "token": dict(token),
         }),
@@ -377,6 +408,7 @@ async def shopify_customers_update_webhook(
     else:
         tag_list = []
 
+    normalized_tags = normalize_tags(tag_list)
     is_member, tier_tag = match_appstle_tag(tag_list)
     now = datetime.now(timezone.utc)
 
@@ -417,6 +449,7 @@ async def shopify_customers_update_webhook(
         customer_gid=customer_gid,
         is_active_member=is_member,
         membership_tier=tier_tag,
+        tags=normalized_tags,
     )
 
     return {
@@ -469,6 +502,7 @@ async def get_current_customer(
     if not customer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Customer not found")
 
+    customer.shopify_tags = set(normalize_tags(session_data.get("tags") or []))
     return customer
 
 
@@ -479,7 +513,10 @@ async def get_optional_customer(
     session_data = await _load_session_payload(request)
     if not session_data:
         return None
-    return await db.get(ShopifyCustomer, session_data["customer_db_id"])
+    customer = await db.get(ShopifyCustomer, session_data["customer_db_id"])
+    if customer is not None:
+        customer.shopify_tags = set(normalize_tags(session_data.get("tags") or []))
+    return customer
 
 
 def is_admin_customer(customer: ShopifyCustomer | None) -> bool:
@@ -583,12 +620,22 @@ async def require_admin(
 def can_access_pattern(customer: ShopifyCustomer, pattern: Pattern) -> bool:
     if is_admin_customer(customer):
         return True
-    if not pattern.is_published or not customer.is_active_member:
+    if not pattern.is_published:
         return False
-    if pattern.required_tier:
-        if (customer.membership_tier or "").strip().lower() != pattern.required_tier.strip().lower():
-            return False
-    return True
+
+    customer_tags = set(normalize_tags(list(getattr(customer, "shopify_tags", set()) or set())))
+    if customer.membership_tier:
+        customer_tags.add(customer.membership_tier.strip().lower())
+
+    # Blank required_tier = free pattern (available to all signed-in accounts)
+    if not pattern.required_tier or not pattern.required_tier.strip():
+        return True
+
+    required_tag = pattern.required_tier.strip().lower()
+    if required_tag.startswith("sku-"):
+        return required_tag in customer_tags
+
+    return bool(customer.is_active_member) and (required_tag in customer_tags)
 
 
 async def require_active_member(

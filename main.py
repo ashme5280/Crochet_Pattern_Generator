@@ -148,7 +148,7 @@ async def _get_accessible_pattern_or_404(
     if not can_access_pattern(customer, db_pattern):
         raise HTTPException(
             status_code=403,
-            detail="An active ashme5280 membership is required to access this pattern.",
+            detail="An active ashme5280 membership or matching pattern purchase is required to access this pattern.",
         )
     return db_pattern
 
@@ -166,6 +166,7 @@ async def index(
             name="index.html",
             context={
                 "patterns": [],
+                "accessible_pattern_ids": set(),
                 "customer": None,
                 "actual_is_admin": False,
                 "view_as": "free",
@@ -178,6 +179,7 @@ async def index(
     view_ctx = await get_view_context(request, customer)
     actual_admin = bool(view_ctx["actual_is_admin"])
     effective_admin = bool(view_ctx["effective_is_admin"])
+    view_as = str(view_ctx["view_as"])
 
     stmt = select(Pattern).order_by(Pattern.created_at.desc())
     if not actual_admin:
@@ -194,14 +196,40 @@ async def index(
         )
         pending_photo_count = int((await db.execute(count_stmt)).scalar_one() or 0)
 
+    customer_tags = getattr(customer, "shopify_tags", set()) or set()
+    if customer.membership_tier:
+        customer_tags = customer_tags | {customer.membership_tier.strip().lower()}
+
+    accessible_pattern_ids = set()
+    for p in patterns:
+        if effective_admin and view_as == "admin":
+            accessible_pattern_ids.add(p.id)
+            continue
+        if not p.is_published:
+            continue
+
+        req_tag = (p.required_tier or "").strip().lower()
+        if view_as == "free":
+            # Free tier preview: blank (free) patterns or purchased SKU tags
+            if not req_tag or (req_tag.startswith("sku-") and req_tag in customer_tags):
+                accessible_pattern_ids.add(p.id)
+        elif view_as == "member":
+            # Member preview: free, purchased SKU tags, or member-only tags
+            if not req_tag or req_tag.startswith("sku-") or req_tag in customer_tags or bool(customer.is_active_member):
+                accessible_pattern_ids.add(p.id)
+        else:
+            if can_access_pattern(customer, p):
+                accessible_pattern_ids.add(p.id)
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={
             "patterns": patterns,
+            "accessible_pattern_ids": accessible_pattern_ids,
             "customer": customer,
             "actual_is_admin": actual_admin,
-            "view_as": view_ctx["view_as"],
+            "view_as": view_as,
             "effective_is_member": view_ctx["effective_is_member"],
             "is_admin": effective_admin,
             "pending_photo_count": pending_photo_count,

@@ -176,7 +176,7 @@
         <p class="meta">Upload a PDF crochet pattern to add it to the member catalog.</p>
         <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
           <input type="file" name="file" accept=".pdf,application/pdf" required />
-          <input type="text" name="required_tier" class="input-text" placeholder="Optional Appstle tag (blank = all)" />
+          <input type="text" name="required_tier" class="input-text" placeholder="Optional Appstle / SKU tag (blank = free)" />
           <label class="meta" style="display: inline-flex; align-items: center; gap: 0.35rem;">
             <input type="checkbox" name="refresh" value="true" />
             Force re-parse
@@ -188,12 +188,12 @@
 
     {% if not effective_member and not is_admin %}
       <div class="card" style="border-color: #fde68a; background: #fffbeb;">
-        <h2>Active Membership Required</h2>
+        <h2>Active Membership Required for Exclusive Patterns</h2>
         <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 1rem;">
           Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
-          <strong>ashme5280</strong> membership. Join on ashme5280.com to unlock interactive pattern customization and progress tracking.
+          <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
         </p>
-        <a href="https://ashme5280.com" class="btn-primary" target="_blank" rel="noopener">
+        <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener">
           View Membership Options
         </a>
       </div>
@@ -229,9 +229,10 @@
 
         <ul id="pattern-list" class="pattern-list">
           {% for p in patterns %}
-            {% set can_open = effective_member or is_admin %}
+            {% set can_open = is_admin or (accessible_pattern_ids is defined and p.id in accessible_pattern_ids) %}
             {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
             {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
+            {% set req_tag = (p.required_tier or '')|trim|lower %}
             <li class="pattern-item"
                 data-pattern-id="{{ p.id }}"
                 data-title="{{ (display_title or '')|lower }}"
@@ -250,13 +251,15 @@
                     Source: {{ p.source_terminology.value }}
                     {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
                     {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
-                    {% if p.required_tier %} · Tier: {{ p.required_tier }}{% endif %}
+                    {% if p.required_tier %} · Tier: {{ p.required_tier }}{% else %} · Free{% endif %}
                   </div>
                 </div>
               </div>
               <div style="display: flex; align-items: center; gap: 0.85rem;">
                 {% if can_open %}
                   <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+                {% elif req_tag.startswith("sku-") %}
+                  <span class="meta">Purchase Required</span>
                 {% else %}
                   <span class="meta">Members Only</span>
                 {% endif %}
