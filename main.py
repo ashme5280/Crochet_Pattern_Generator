@@ -31,6 +31,7 @@ from routers import pattern_admin, progress_photos
 from routers.pattern_admin import media_router as pattern_media_router, router as pattern_admin_router
 from routers.proxy_guards import require_direct_admin
 from routers.shopify_auth import (
+    APPSTLE_MEMBER_TAGS,
     SESSION_TTL,
     can_access_pattern,
     get_current_customer,
@@ -196,9 +197,14 @@ async def index(
         )
         pending_photo_count = int((await db.execute(count_stmt)).scalar_one() or 0)
 
-    customer_tags = getattr(customer, "shopify_tags", set()) or set()
+    customer_tags = set(getattr(customer, "shopify_tags", set()) or set())
     if customer.membership_tier:
-        customer_tags = customer_tags | {customer.membership_tier.strip().lower()}
+        customer_tags.add(customer.membership_tier.strip().lower())
+
+    is_member = (
+        bool(customer.is_active_member)
+        or bool(customer_tags & {"the-knotty-club", *APPSTLE_MEMBER_TAGS})
+    )
 
     accessible_pattern_ids = set()
     for p in patterns:
@@ -209,16 +215,17 @@ async def index(
             continue
 
         req_tag = (p.required_tier or "").strip().lower()
-        if view_as == "free":
-            # Free tier preview: blank (free) patterns or purchased SKU tags
-            if not req_tag or (req_tag.startswith("sku-") and req_tag in customer_tags):
+
+        if not req_tag:
+            # Free pattern: everyone
+            accessible_pattern_ids.add(p.id)
+        elif req_tag.startswith("sku-"):
+            # Purchased SKU: only if customer actually owns this tag (even in Member preview)
+            if req_tag in customer_tags:
                 accessible_pattern_ids.add(p.id)
-        elif view_as == "member":
-            # Member preview: free, purchased SKU tags, or member-only tags
-            if not req_tag or req_tag.startswith("sku-") or req_tag in customer_tags or bool(customer.is_active_member):
-                accessible_pattern_ids.add(p.id)
-        else:
-            if can_access_pattern(customer, p):
+        elif view_as in ("member", "admin"):
+            # Member-tier pattern (e.g., the-knotty-club)
+            if is_member or view_as == "member":
                 accessible_pattern_ids.add(p.id)
 
     return templates.TemplateResponse(

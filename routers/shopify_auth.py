@@ -53,6 +53,7 @@ APPSTLE_MEMBER_TAGS = {
     for t in os.environ.get("APPSTLE_MEMBER_TAGS", "appstle_member").split(",")
     if t.strip()
 }
+MEMBER_TIER_TAGS = {"the-knotty-club"}
 
 VALID_VIEW_AS = ("admin", "member", "free")
 
@@ -399,7 +400,6 @@ async def shopify_customers_update_webhook(
 
     customer_gid = normalize_shopify_customer_gid(raw_id)
 
-    # Shopify REST webhook payloads send `tags` as a comma-separated string (or list)
     raw_tags = payload.get("tags") or ""
     if isinstance(raw_tags, str):
         tag_list = [t.strip() for t in raw_tags.split(",") if t.strip()]
@@ -424,7 +424,6 @@ async def shopify_customers_update_webhook(
     customer = result.scalar_one_or_none()
 
     if customer is None:
-        # Pre-seed the customer record so membership is active on first login
         customer = ShopifyCustomer(
             shopify_customer_gid=customer_gid,
             email=email,
@@ -627,15 +626,26 @@ def can_access_pattern(customer: ShopifyCustomer, pattern: Pattern) -> bool:
     if customer.membership_tier:
         customer_tags.add(customer.membership_tier.strip().lower())
 
-    # Blank required_tier = free pattern (available to all signed-in accounts)
-    if not pattern.required_tier or not pattern.required_tier.strip():
+    required_tag = (pattern.required_tier or "").strip().lower()
+
+    # Blank = free pattern for all signed-in users
+    if not required_tag:
         return True
 
-    required_tag = pattern.required_tier.strip().lower()
+    # SKU-gated = must be explicitly purchased (present in customer's Shopify tags)
     if required_tag.startswith("sku-"):
         return required_tag in customer_tags
 
-    return bool(customer.is_active_member) and (required_tag in customer_tags)
+    # Membership-tier gated (e.g., the-knotty-club or Appstle member tags)
+    is_member = (
+        bool(customer.is_active_member)
+        or bool(customer_tags & APPSTLE_MEMBER_TAGS)
+        or bool(customer_tags & MEMBER_TIER_TAGS)
+    )
+    if required_tag in MEMBER_TIER_TAGS or required_tag in APPSTLE_MEMBER_TAGS:
+        return is_member
+
+    return is_member and (required_tag in customer_tags)
 
 
 async def require_active_member(
