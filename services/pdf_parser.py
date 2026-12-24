@@ -73,6 +73,7 @@ RULES:
 
 class _PatternMetadataOnly(BaseModel):
     """Lightweight schema used when tapestry rows are parsed deterministically in Python."""
+
     title: str
     designer: str | None = None
     source_terminology: Terminology = Terminology.US
@@ -244,9 +245,33 @@ _PAGE_FOOTER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Color-option / prose swap blocks and sentences
+_COLOR_SWAP_PROSE_RE = re.compile(
+    r"(?:^|\n)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?\b.*?(?=(?:\n\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+_PROSE_SWAP_LINE_RE = re.compile(
+    r"\b(?:instead\s+of|keep\s+.{0,30}\s+color|swap\s+.{0,30}\s+for|color\s+options?)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_color_option_prose(text: str) -> str:
+    """Remove color-swap prose sections and sentences that can pollute tapestry row streams."""
+    text = _COLOR_SWAP_PROSE_RE.sub("\n", text)
+    kept: list[str] = []
+    for line in text.splitlines():
+        if not _TAPESTRY_ROW_HEADER_RE.match(line) and _PROSE_SWAP_LINE_RE.search(line):
+            if "," not in line or re.search(r";|\binstead\s+of\b", line, re.IGNORECASE):
+                continue
+        kept.append(line)
+    return "\n".join(kept)
+
 
 def _strip_pdf_noise_and_empty_forms(text: str) -> str:
-    """Remove page markers, checkbox glyphs, watermark fragments, and blank 'Color =' form lines."""
+    """Remove page markers, checkbox glyphs, watermark fragments, blank form lines, and color-swap prose."""
+    text = _strip_color_option_prose(text)
     cleaned_lines: list[str] = []
     for raw_line in text.splitlines():
         line = _PAGE_FOOTER_RE.sub("", raw_line).strip()
@@ -350,6 +375,8 @@ def _parse_tapestry_row_body(
     loop: LoopType = LoopType.BLO,
     row_num: int | None = None,
     expected_row_stitches: int | None = None,
+    strict: bool = True,
+    warnings: list[str] | None = None,
 ) -> tuple[list[InstructionToken], int | None]:
     """
     Convert a multi-page merged tapestry row string into StitchToken and RepeatToken objects.
@@ -393,7 +420,6 @@ def _parse_tapestry_row_body(
     if tail.strip():
         segments.append((False, tail))
 
-
     def _parse_comma_runs(chunk: str, is_final_chunk: bool = False) -> list[StitchToken]:
         out: list[StitchToken] = []
         # Split if a period separates two rows where a Row header was omitted (e.g. "123 Black. Brown")
@@ -434,6 +460,12 @@ def _parse_tapestry_row_body(
                         )
                     )
                     continue
+                if not strict:
+                    if warnings is not None:
+                        warnings.append(
+                            f"Row {row_num or '?'}: skipped unparsed token {part!r} in context {normalized!r}"
+                        )
+                    continue
                 raise ValueError(
                     f"Row {row_num or '?'}: could not parse tapestry token {part!r} in context {normalized!r}"
                 )
@@ -459,14 +491,23 @@ def _parse_tapestry_row_body(
         for tok in tokens
     )
     if target_total is not None and parsed_total != target_total:
-        raise ValueError(
-            f"Row {row_num or '?'} stitch count mismatch: parsed {parsed_total} sts, expected {target_total} sts."
+        msg = (
+            f"Row {row_num or '?'} stitch count mismatch: "
+            f"parsed {parsed_total} sts, expected {target_total} sts."
         )
+        if strict:
+            raise ValueError(msg)
+        if warnings is not None:
+            warnings.append(msg)
 
     return tokens, explicit_count
 
 
-def _parse_tapestry_sections(cleaned_text: str) -> tuple[str, list[SectionAST]]:
+def _parse_tapestry_sections(
+    cleaned_text: str,
+    strict: bool = True,
+    warnings: list[str] | None = None,
+) -> tuple[str, list[SectionAST]]:
     """
     Deterministically parses all tapestry rows in Python for $0.00, merging rows split
     across page breaks and validating per-row stitch totals.
@@ -535,6 +576,8 @@ def _parse_tapestry_sections(cleaned_text: str) -> tuple[str, list[SectionAST]]:
                 loop=loop_mode,
                 row_num=display_row_num,
                 expected_row_stitches=inferred_row_total,
+                strict=strict,
+                warnings=warnings,
             )
             if explicit_count is not None:
                 inferred_row_total = explicit_count
@@ -592,6 +635,8 @@ async def parse_pattern_to_ast(
     cleaned_text: str,
     model: str = "openai/gpt-4o-mini",
     target_palette: str | None = None,
+    strict: bool = True,
+    warnings: list[str] | None = None,
 ) -> ParsedPatternDocument:
     palette_prompt_addon = (
         f"\n\nTARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
@@ -601,7 +646,11 @@ async def parse_pattern_to_ast(
 
     try:
         if _is_tapestry_color_pattern(cleaned_text):
-            intro_text, sections = _parse_tapestry_sections(cleaned_text)
+            intro_text, sections = _parse_tapestry_sections(
+                cleaned_text,
+                strict=strict,
+                warnings=warnings,
+            )
             row_color_labels = _extract_unique_row_colors(sections)
             trimmed_intro = intro_text[:6000]
 
@@ -700,6 +749,8 @@ async def parse_pdf_with_cache(
     model: str = "openai/gpt-4o-mini",
     target_palette: str | None = None,
     force_refresh: bool = False,
+    strict: bool = True,
+    warnings: list[str] | None = None,
 ) -> ParsedPatternDocument:
     cache_path = get_pdf_cache_path(pdf_bytes, model, target_palette=target_palette)
 
@@ -712,6 +763,8 @@ async def parse_pdf_with_cache(
         cleaned_text,
         model=model,
         target_palette=target_palette,
+        strict=strict,
+        warnings=warnings,
     )
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)

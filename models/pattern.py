@@ -47,6 +47,7 @@ class Pattern(Base):
     base_gauge_sts: Mapped[float | None] = mapped_column(Float, nullable=True)
     base_gauge_rows: Mapped[float | None] = mapped_column(Float, nullable=True)
     source_pdf_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    original_pdf_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -98,19 +99,21 @@ class Pattern(Base):
     def effective_colors(self) -> list[dict[str, Any]]:
         """Applies admin color label/hex overrides on top of parsed colors."""
         color_overrides = (self.admin_overrides or {}).get("color_labels") or {}
+        lower_map = {str(k).lower(): v for k, v in color_overrides.items()}
         result = []
         for col in self.colors or []:
             updated = dict(col)
             orig_name = updated.get("name")
-            if orig_name and orig_name in color_overrides:
-                override_val = color_overrides.get(orig_name)
-                if override_val is None and orig_name:
-                    lower_map = {str(k).lower(): v for k, v in color_overrides.items()}
+            override_val = None
+            if orig_name:
+                if orig_name in color_overrides:
+                    override_val = color_overrides[orig_name]
+                else:
                     override_val = lower_map.get(orig_name.lower())
-                if isinstance(override_val, dict):
-                    updated.update(override_val)
-                elif isinstance(override_val, str) and override_val.strip():
-                    updated["label"] = override_val.strip()
+            if isinstance(override_val, dict):
+                updated.update(override_val)
+            elif isinstance(override_val, str) and override_val.strip():
+                updated["label"] = override_val.strip()
             result.append(updated)
         return result
 
@@ -155,6 +158,15 @@ class Pattern(Base):
                     seen.add(key)
                     result.append(key)
         return result
+
+    @property
+    def effective_original_pdf_key(self) -> str | None:
+        if isinstance(self.original_pdf_key, str) and self.original_pdf_key.strip():
+            return self.original_pdf_key.strip()
+        overrides = self.admin_overrides or {}
+        val = overrides.get("original_pdf_key")
+        return val.strip() if isinstance(val, str) and val.strip() else None
+
 
 class PatternSupply(Base):
     __tablename__ = "pattern_supplies"

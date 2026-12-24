@@ -251,21 +251,54 @@
     </form>
 
     {% if is_admin %}
-      <form action="/patterns/upload"
+      <form id="upload-original-pdf-form"
+            action="/api/admin/patterns/{{ pattern_id }}/original-pdf"
             method="post"
             enctype="multipart/form-data"
             style="display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem;">
-        <input type="hidden" name="pattern_id" value="{{ pattern_id }}" />
-        <input type="hidden" name="refresh" value="true" />
         <label class="toolbar-btn secondary" style="cursor: pointer; margin: 0;">
           <span class="upload-pdf-label">Upload Original PDF</span>
           <input type="file"
                  name="file"
                  accept=".pdf,application/pdf"
                  style="display: none;"
-                 onchange="if (this.files.length) { this.closest('form').querySelector('.upload-pdf-label').textContent = 'Uploading PDF...'; this.form.submit(); }" />
+                 onchange="uploadOriginalPatternPdf(this)" />
         </label>
+        <span id="upload-original-pdf-status" style="font-size: 0.85rem; color: #4b5563;"></span>
       </form>
+      <script>
+        async function uploadOriginalPatternPdf(inputEl) {
+          const file = inputEl?.files?.[0];
+          if (!file) return;
+
+          const formEl = inputEl.closest("form");
+          const labelEl = formEl?.querySelector(".upload-pdf-label");
+          const statusEl = document.getElementById("upload-original-pdf-status");
+          const prevLabel = labelEl ? labelEl.textContent : "Upload Original PDF";
+
+          if (labelEl) labelEl.textContent = "Uploading PDF...";
+          if (statusEl) statusEl.textContent = "";
+
+          try {
+            const resp = await fetch(formEl.action, {
+              method: "POST",
+              body: new FormData(formEl),
+              credentials: "same-origin",
+            });
+            if (!resp.ok) {
+              const err = await resp.json().catch(() => ({}));
+              throw new Error(err.detail || `Upload failed (${resp.status})`);
+            }
+            if (statusEl) statusEl.textContent = "Uploaded to R2.";
+            window.location.reload();
+          } catch (err) {
+            if (statusEl) statusEl.textContent = err.message || "Upload failed.";
+            if (labelEl) labelEl.textContent = prevLabel;
+          } finally {
+            inputEl.value = "";
+          }
+        }
+      </script>
     {% endif %}
   </div>
 

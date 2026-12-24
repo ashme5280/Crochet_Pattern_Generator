@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import get_db
@@ -95,6 +96,29 @@ BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 if (BASE_DIR / "static").exists():
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+def _resolve_original_pdf_key(db_pattern: Pattern, pattern_id: uuid.UUID) -> str | None:
+    direct = getattr(db_pattern, "original_pdf_key", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    overrides = getattr(db_pattern, "admin_overrides", None)
+    if isinstance(overrides, dict):
+        override_key = overrides.get("original_pdf_key")
+        if isinstance(override_key, str) and override_key.strip():
+            return override_key.strip()
+    return None
+
+
+def _resolve_original_pdf_filename(db_pattern: Pattern, pattern_id: uuid.UUID) -> str:
+    overrides = getattr(db_pattern, "admin_overrides", None)
+    raw_name = (
+        overrides.get("original_pdf_filename")
+        if isinstance(overrides, dict)
+        else None
+    ) or getattr(db_pattern, "source_filename", None) or f"{db_pattern.title or pattern_id}_original.pdf"
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", str(raw_name)).strip("._") or "pattern_original.pdf"
+    return safe if safe.lower().endswith(".pdf") else f"{safe}.pdf"
 
 
 def extract_youtube_video_id(raw_url: str | None) -> tuple[str | None, int]:
@@ -330,24 +354,22 @@ async def index(
 async def upload_pattern(
     file: UploadFile = File(...),
     refresh: bool = Form(False),
+    skip_parse: bool = Form(False),
     required_tier: str | None = Form(None),
     pattern_id: uuid.UUID | None = Form(None),
     customer: ShopifyCustomer = Depends(require_direct_admin),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Admin-only: Parse PDF via SHA-256 disk cache + LLM/hybrid parser, store original PDF, and publish/update."""
+    """Admin-only: Upload original PDF to R2 (optionally skipping AST parsing) and publish/update."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Please upload a valid .pdf file.")
 
     pdf_bytes = await file.read()
     if not pdf_bytes:
         raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
-
-    try:
-        parsed_doc = await parse_pdf_with_cache(pdf_bytes, force_refresh=refresh)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF header.")
 
     if pattern_id is not None:
         result = await db.execute(select(Pattern).where(Pattern.id == pattern_id))
@@ -361,13 +383,36 @@ async def upload_pattern(
 
         if hasattr(db_pattern, "original_pdf_key"):
             db_pattern.original_pdf_key = pdf_key
+        overrides = dict(getattr(db_pattern, "admin_overrides", None) or {})
+        overrides["original_pdf_key"] = pdf_key
+        overrides["original_pdf_filename"] = file.filename
+        db_pattern.admin_overrides = overrides
+        flag_modified(db_pattern, "admin_overrides")
+
         db_pattern.source_filename = file.filename
         if required_tier is not None and required_tier.strip():
             db_pattern.required_tier = required_tier.strip()
 
+        if not skip_parse and refresh:
+            try:
+                await parse_pdf_with_cache(pdf_bytes, force_refresh=True)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
         await db.commit()
         await db.refresh(db_pattern)
         return RedirectResponse(url=f"/patterns/{db_pattern.id}", status_code=303)
+
+    if skip_parse:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide pattern_id to attach an unparsed original PDF to an existing pattern.",
+        )
+
+    try:
+        parsed_doc = await parse_pdf_with_cache(pdf_bytes, force_refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     db_pattern = build_pattern_orm(parsed_doc, source_filename=file.filename)
     db_pattern.is_published = True
@@ -381,6 +426,11 @@ async def upload_pattern(
         await storage.upload_bytes(pdf_key, pdf_bytes, content_type="application/pdf")
     if hasattr(db_pattern, "original_pdf_key"):
         db_pattern.original_pdf_key = pdf_key
+    overrides = dict(getattr(db_pattern, "admin_overrides", None) or {})
+    overrides["original_pdf_key"] = pdf_key
+    overrides["original_pdf_filename"] = file.filename
+    db_pattern.admin_overrides = overrides
+    flag_modified(db_pattern, "admin_overrides")
 
     await db.commit()
     await db.refresh(db_pattern)
@@ -434,7 +484,7 @@ async def view_pattern(
         for key in gallery_keys
     ]
 
-    original_pdf_key = getattr(db_pattern, "original_pdf_key", None)
+    original_pdf_key = _resolve_original_pdf_key(db_pattern, pattern_id)
     if not original_pdf_key:
         candidate_key = f"patterns/{pattern_id}/original.pdf"
         if hasattr(storage, "object_exists") and await storage.object_exists(candidate_key):
@@ -534,10 +584,8 @@ async def download_original_pattern_pdf(
 ):
     """Download the admin-uploaded original PDF for patterns the user can access."""
     db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
-    pdf_key = getattr(db_pattern, "original_pdf_key", None) or f"patterns/{pattern_id}/original.pdf"
-
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", db_pattern.title or "pattern").strip("_") or "pattern"
-    filename = f"{safe_slug}_original.pdf"
+    pdf_key = _resolve_original_pdf_key(db_pattern, pattern_id) or f"patterns/{pattern_id}/original.pdf"
+    filename = _resolve_original_pdf_filename(db_pattern, pattern_id)
 
     if hasattr(storage, "download_bytes"):
         try:

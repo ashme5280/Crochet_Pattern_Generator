@@ -2,6 +2,7 @@ import asyncio
 import io
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Protocol
@@ -15,6 +16,9 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 logger = logging.getLogger(__name__)
 
+# Guard against decompression bombs consistently across environments
+Image.MAX_IMAGE_PIXELS = int(os.environ.get("PROGRESS_PHOTO_MAX_PIXELS", str(40_000_000)))
+
 ALLOWED_MIME_TYPES = {
     "image/jpeg": "JPEG",
     "image/jpg": "JPEG",
@@ -24,6 +28,11 @@ ALLOWED_MIME_TYPES = {
 MAX_UPLOAD_BYTES = int(os.environ.get("PROGRESS_PHOTO_MAX_BYTES", str(8 * 1024 * 1024)))  # 8 MB
 MAX_IMAGE_DIMENSION = int(os.environ.get("PROGRESS_PHOTO_MAX_DIM", "2048"))
 PRESIGNED_URL_TTL_SECONDS = int(os.environ.get("PROGRESS_PHOTO_URL_TTL", "900"))  # 15 min
+
+
+def _sanitize_download_filename(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name or "download.bin").strip("._")
+    return cleaned or "download.bin"
 
 
 def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tuple[bytes, str]:
@@ -55,14 +64,12 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                     detail=f"Unsupported image container: {img.format}",
                 )
 
-            # Honor camera rotation before stripping EXIF metadata
             oriented = ImageOps.exif_transpose(img)
 
             if oriented.width > MAX_IMAGE_DIMENSION or oriented.height > MAX_IMAGE_DIMENSION:
                 oriented.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
 
             if oriented.mode in ("RGBA", "LA"):
-                # Flatten alpha onto clean white background for consistent WebP rendering
                 background = Image.new("RGB", oriented.size, (255, 255, 255))
                 alpha = oriented.getchannel("A")
                 background.paste(oriented.convert("RGB"), mask=alpha)
@@ -71,7 +78,6 @@ def sanitize_and_encode_webp(raw_bytes: bytes, content_type: str | None) -> tupl
                 rgb_img = oriented.convert("RGB")
 
             out_buf = io.BytesIO()
-            # Omitting `exif=` and `icc_profile=` ensures metadata is not carried over
             rgb_img.save(out_buf, format="WEBP", quality=85, method=4)
             return out_buf.getvalue(), "image/webp"
 
@@ -145,28 +151,31 @@ class S3PrivatePhotoStorage:
         )
 
     def put_private_object(self, storage_key: str, data: bytes, content_type: str) -> None:
+        object_key = storage_key.lstrip("/")
         self.client.put_object(
             Bucket=self.bucket,
-            Key=storage_key,
+            Key=object_key,
             Body=data,
             ContentType=content_type,
             CacheControl="private, max-age=300",
         )
 
     def generate_read_url(self, storage_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str:
+        object_key = storage_key.lstrip("/")
         return self.client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": self.bucket, "Key": storage_key},
+            Params={"Bucket": self.bucket, "Key": object_key},
             ExpiresIn=expires_in,
         )
 
     def delete_object(self, storage_key: str) -> None:
+        object_key = storage_key.lstrip("/")
         try:
-            self.client.delete_object(Bucket=self.bucket, Key=storage_key)
+            self.client.delete_object(Bucket=self.bucket, Key=object_key)
         except ClientError as exc:
             code = (exc.response.get("Error") or {}).get("Code", "")
             if code not in {"NoSuchKey", "404"}:
-                logger.warning("Failed to delete R2 object %s: %s", storage_key, exc)
+                logger.warning("Failed to delete R2 object %s: %s", object_key, exc)
 
     async def object_exists(self, key: str) -> bool:
         object_key = key.lstrip("/")
@@ -203,8 +212,8 @@ class S3PrivatePhotoStorage:
                 "CacheControl": "private, max-age=300",
             }
             if content_type == "application/pdf":
-                filename = object_key.rsplit("/", 1)[-1]
-                extra_args["ContentDisposition"] = f'attachment; filename="{filename}"'
+                safe_filename = _sanitize_download_filename(object_key.rsplit("/", 1)[-1])
+                extra_args["ContentDisposition"] = f'attachment; filename="{safe_filename}"'
             self.client.put_object(**extra_args)
 
         await asyncio.to_thread(_put)
@@ -249,7 +258,8 @@ class LocalDevPhotoStorage:
         dest.write_bytes(data)
 
     def generate_read_url(self, storage_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str:
-        return f"/api/progress-photos/media/{storage_key}"
+        rel_key = storage_key.lstrip("/")
+        return f"/api/progress-photos/media/{rel_key}"
 
     def delete_object(self, storage_key: str) -> None:
         dest = self._resolve_safe(storage_key)
@@ -285,6 +295,13 @@ def build_photo_storage_key(pattern_id: uuid.UUID, customer_id: int) -> str:
     return f"progress/{pattern_id}/{customer_id}/{uuid.uuid4()}.webp"
 
 
+def build_pattern_pdf_storage_key(pattern_id: uuid.UUID, filename: str) -> str:
+    safe_name = _sanitize_download_filename(filename)
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{safe_name}.pdf"
+    return f"patterns/{pattern_id}/original/{safe_name}"
+
+
 def get_photo_storage() -> PhotoStorageBackend:
     r2_bucket = (os.environ.get("R2_BUCKET_NAME") or "").strip()
     r2_account_id = (os.environ.get("R2_ACCOUNT_ID") or "").strip()
@@ -316,6 +333,12 @@ def get_photo_storage() -> PhotoStorageBackend:
             access_key=(os.environ.get("PROGRESS_PHOTO_S3_ACCESS_KEY_ID") or "").strip() or None,
             secret_key=(os.environ.get("PROGRESS_PHOTO_S3_SECRET_ACCESS_KEY") or "").strip() or None,
             region=(os.environ.get("PROGRESS_PHOTO_S3_REGION") or "auto").strip(),
+        )
+
+    env_name = (os.environ.get("ENV") or os.environ.get("RENDER") or "").strip().lower()
+    if env_name in {"production", "prod", "true"}:
+        logger.warning(
+            "R2/S3 storage env vars missing in production; falling back to ephemeral local storage at /tmp/ashme5280_progress_photos"
         )
 
     return LocalDevPhotoStorage()

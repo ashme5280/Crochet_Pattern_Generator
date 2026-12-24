@@ -1,10 +1,14 @@
+import hashlib
+import io
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +22,7 @@ from routers.proxy_guards import require_direct_admin
 from routers.shopify_auth import is_admin_customer, redis
 from services.progress_photo_storage import (
     PhotoStorageBackend,
+    build_pattern_pdf_storage_key,
     build_photo_storage_key,
     get_photo_storage,
     sanitize_and_encode_webp,
@@ -35,6 +40,14 @@ media_router = APIRouter(
 audit_logger = logging.getLogger("ashme5280.admin_audit")
 
 LIBRARY_TUTORIAL_REDIS_KEY = "site:library_tutorial"
+MAX_ORIGINAL_PDF_BYTES = 50 * 1024 * 1024
+
+
+def _safe_pdf_filename(name: str | None) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name or "pattern.pdf").strip("._")
+    if not cleaned:
+        return "pattern.pdf"
+    return cleaned if cleaned.lower().endswith(".pdf") else f"{cleaned}.pdf"
 
 
 class SupplyOverrideItem(BaseModel):
@@ -162,6 +175,108 @@ def _touch_pattern_admin_metadata(pattern: Pattern, admin_id: int, now_utc: date
     if hasattr(pattern, "updated_at"):
         pattern.updated_at = now_utc
     flag_modified(pattern, "admin_overrides")
+
+
+@media_router.post("/api/admin/patterns/{pattern_id}/original-pdf")
+async def upload_pattern_original_pdf(
+    pattern_id: uuid.UUID,
+    file: UploadFile = File(...),
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    pattern = await _get_pattern_or_404(pattern_id, db)
+
+    is_pdf = (
+        (file.content_type or "").lower() == "application/pdf"
+        or (file.filename or "").lower().endswith(".pdf")
+    )
+    if not is_pdf:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only PDF files are allowed.")
+
+    pdf_bytes = await file.read()
+    if not pdf_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded PDF is empty.")
+    if len(pdf_bytes) > MAX_ORIGINAL_PDF_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="PDF exceeds maximum size.")
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PDF header.")
+
+    safe_filename = _safe_pdf_filename(file.filename)
+    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+    storage_key = build_pattern_pdf_storage_key(pattern_id, safe_filename)
+
+    # Store original PDF directly in R2 without invoking the AST parser
+    await storage.upload_bytes(storage_key, pdf_bytes, content_type="application/pdf")
+
+    overrides = dict(pattern.admin_overrides or {})
+    previous_key = overrides.get("original_pdf_key")
+    overrides["original_pdf_key"] = storage_key
+    overrides["original_pdf_filename"] = safe_filename
+    overrides["original_pdf_sha256"] = sha256
+    overrides["original_pdf_size"] = len(pdf_bytes)
+    pattern.admin_overrides = overrides
+
+    if hasattr(pattern, "original_pdf_key"):
+        pattern.original_pdf_key = storage_key
+    if hasattr(pattern, "parse_status") and not getattr(pattern, "ast_json", None):
+        pattern.parse_status = "skipped"
+
+    _touch_pattern_admin_metadata(pattern, admin_customer.id, datetime.now(timezone.utc))
+
+    audit_logger.info(
+        "ADMIN_UPLOAD_ORIGINAL_PDF admin_id=%s pattern_id=%s key=%s sha256=%s",
+        admin_customer.id,
+        pattern.id,
+        storage_key,
+        sha256,
+    )
+
+    await db.commit()
+    await db.refresh(pattern)
+
+    if isinstance(previous_key, str) and previous_key and previous_key != storage_key:
+        storage.delete_object(previous_key)
+
+    return {
+        "pattern_id": str(pattern.id),
+        "original_pdf_key": storage_key,
+        "original_pdf_filename": safe_filename,
+        "original_pdf_size": len(pdf_bytes),
+        "download_url": f"/api/admin/patterns/{pattern.id}/original-pdf",
+    }
+
+
+@media_router.get("/api/admin/patterns/{pattern_id}/original-pdf")
+async def download_pattern_original_pdf(
+    pattern_id: uuid.UUID,
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    pattern = await _get_pattern_or_404(pattern_id, db)
+    overrides = pattern.admin_overrides or {}
+
+    storage_key = getattr(pattern, "original_pdf_key", None) or overrides.get("original_pdf_key")
+    if not storage_key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Original PDF not found.")
+
+    filename = _safe_pdf_filename(overrides.get("original_pdf_filename") or f"{pattern_id}.pdf")
+
+    try:
+        pdf_bytes = await storage.download_bytes(storage_key)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Original PDF missing in storage.")
+
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(pdf_bytes)),
+        },
+    )
 
 
 @router.patch("/{pattern_id}/overrides", response_model=PatternAdminOverrideResponse)
