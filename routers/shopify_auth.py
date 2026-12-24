@@ -242,7 +242,7 @@ async def check_appstle_membership(
             _TOKEN_CACHE["access_token"] = None
             _TOKEN_CACHE["expires_at"] = 0.0
             return await check_appstle_membership(shopify_customer_gid, _retried=True)
-        resp.raise_status_code()
+        resp.raise_for_status()
         data = resp.json()
 
     customer_node = (data.get("data") or {}).get("customer") or {}
