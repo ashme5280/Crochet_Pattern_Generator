@@ -78,10 +78,11 @@ async def check_appstle_membership(
     *,
     fallback_active: bool = False,
     fallback_tier: str | None = None,
-) -> tuple[bool, str | None]:
-    """Query Shopify Admin GraphQL API for Appstle-applied customer tags."""
+    fallback_tags: list[str] | None = None,
+) -> tuple[bool, str | None, list[str]]:
+    """Query Shopify Admin GraphQL API for Appstle and SKU customer tags."""
     if not SHOPIFY_ADMIN_TOKEN:
-        return fallback_active, fallback_tier
+        return fallback_active, fallback_tier, (fallback_tags or [])
 
     url = f"https://{SHOPIFY_SHOP_DOMAIN}/admin/api/2025-10/graphql.json"
     query = """
@@ -105,17 +106,17 @@ async def check_appstle_membership(
             resp.raise_for_status()
             payload = resp.json()
     except httpx.HTTPError as exc:
-        logger.warning("Appstle tag lookup failed for %s: %s", shopify_customer_gid, exc)
-        return fallback_active, fallback_tier
+        logger.warning("Shopify tag lookup failed for %s: %s", shopify_customer_gid, exc)
+        return fallback_active, fallback_tier, (fallback_tags or [])
 
     if payload.get("errors"):
         logger.warning("Shopify GraphQL errors for %s: %s", shopify_customer_gid, payload["errors"])
-        return fallback_active, fallback_tier
+        return fallback_active, fallback_tier, (fallback_tags or [])
 
     customer_node = (payload.get("data") or {}).get("customer") or {}
-    tags = [t.strip() for t in (customer_node.get("tags") or [])]
-    matched = next((t for t in tags if t.lower() in APPSTLE_MEMBER_TAGS), None)
-    return (matched is not None), matched
+    tags = [t.strip().lower() for t in (customer_node.get("tags") or []) if t.strip()]
+    matched = next((t for t in tags if t in APPSTLE_MEMBER_TAGS), None)
+    return (matched is not None), matched, tags
 
 
 @router.get("/auth/shopify/login")
@@ -155,10 +156,11 @@ async def shopify_callback(
     result = await db.execute(stmt)
     customer = result.scalar_one_or_none()
 
-    is_member, tier_tag = await check_appstle_membership(
+    is_member, tier_tag, all_tags = await check_appstle_membership(
         customer_gid,
         fallback_active=customer.is_active_member if customer else False,
         fallback_tier=customer.membership_tier if customer else None,
+        fallback_tags=[],
     )
 
     if customer is None:
@@ -198,6 +200,7 @@ async def shopify_callback(
             "customer_sub": customer_gid,
             "is_active_member": customer.is_active_member,
             "membership_tier": customer.membership_tier,
+            "tags": all_tags,
         }),
     )
 
@@ -237,7 +240,10 @@ async def _load_session_customer(
     if not customer_db_id:
         return None
 
-    return await db.get(ShopifyCustomer, customer_db_id)
+    customer = await db.get(ShopifyCustomer, customer_db_id)
+    if customer is not None:
+        customer.shopify_tags = set(session_data.get("tags") or [])
+    return customer
 
 
 async def get_current_customer(
@@ -286,14 +292,25 @@ async def require_admin(
 def can_access_pattern(customer: ShopifyCustomer, pattern: Pattern) -> bool:
     if is_admin_customer(customer):
         return True
-    if not pattern.is_published or not customer.is_active_member:
+    if not pattern.is_published:
         return False
-    if pattern.required_tier:
-        customer_tier = (customer.membership_tier or "").strip().lower()
-        required_tier = pattern.required_tier.strip().lower()
-        if customer_tier != required_tier:
-            return False
-    return True
+
+    customer_tags = getattr(customer, "shopify_tags", set()) or set()
+    if customer.membership_tier:
+        customer_tags = customer_tags | {customer.membership_tier.strip().lower()}
+
+    # Blank required_tier = free pattern (accessible to everyone signed in)
+    if not pattern.required_tier or not pattern.required_tier.strip():
+        return True
+
+    required_tag = pattern.required_tier.strip().lower()
+
+    # Paid SKU patterns: allow anyone who owns the exact tag (free or member)
+    if required_tag.startswith("sku-"):
+        return required_tag in customer_tags
+
+    # Member-exclusive patterns (e.g., the-knotty-club): active member AND has the tag
+    return customer.is_active_member and (required_tag in customer_tags)
 
 
 async def require_active_member(

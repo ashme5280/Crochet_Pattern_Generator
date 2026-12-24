@@ -102,7 +102,7 @@
         {% endif %}
       </div>
 
-      <div class="pattern-profile-box" style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
+      <div class="pattern-profile-box" data-lightbox-group="profile" style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
         {% if profile_photo_url %}
           <img id="pattern-profile-img"
                src="{{ profile_photo_url }}"
@@ -270,7 +270,7 @@
         {% endif %}
       </div>
 
-      <div id="pattern-gallery-strip" style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+      <div id="pattern-gallery-strip" data-lightbox-group="extra" style="display:flex; gap:0.75rem; flex-wrap:wrap;">
         {% for item in pattern_gallery_photos %}
           <div class="pattern-extra-thumb"
                data-storage-key="{{ item.storage_key }}"
@@ -576,22 +576,30 @@
       <div id="progress-photo-status" aria-live="polite" style="margin-top: 0.45rem; font-size: 0.85rem;"></div>
     </form>
 
-    <div class="photo-kind-tabs"
-         role="tablist"
-         aria-label="Filter my photos"
-         style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.65rem;">
-      <button type="button" class="toolbar-btn secondary photo-kind-tab active" data-photo-kind=""
-              onclick="setMyPhotoKindFilter('')">All</button>
-      <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="progress"
-              onclick="setMyPhotoKindFilter('progress')">WIPs</button>
-      <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="finished"
-              onclick="setMyPhotoKindFilter('finished')">Finished (FO)</button>
-    </div>
+    <details style="margin-top: 0.75rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;" open>
+      <summary class="gauge-summary" style="cursor: pointer;">
+        <span class="gauge-arrow">▶</span>
+        My Uploaded Photos
+      </summary>
 
-    <div id="my-progress-photos-grid"
-         style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem;">
-      <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">Loading your photos...</p>
-    </div>
+      <div class="photo-kind-tabs"
+           role="tablist"
+           aria-label="Filter my photos"
+           style="display:flex; gap:0.4rem; flex-wrap:wrap; margin:0.65rem 0;">
+        <button type="button" class="toolbar-btn secondary photo-kind-tab active" data-photo-kind=""
+                onclick="setMyPhotoKindFilter('')">All</button>
+        <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="progress"
+                onclick="setMyPhotoKindFilter('progress')">WIPs</button>
+        <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="finished"
+                onclick="setMyPhotoKindFilter('finished')">Finished (FO)</button>
+      </div>
+
+      <div id="my-progress-photos-grid"
+           data-lightbox-group="my-progress"
+           style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem;">
+        <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">Loading your photos...</p>
+      </div>
+    </details>
 
     <details style="margin-top: 1rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;">
       <summary class="gauge-summary" style="cursor: pointer;">
@@ -610,6 +618,7 @@
                 onclick="setCommunityPhotoKindFilter('finished')">Finished (FO)</button>
       </div>
       <div id="pattern-community-photos-grid"
+           data-lightbox-group="community"
            style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem; margin-top: 0.75rem;">
         <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">No approved community photos yet—be the first to share!</p>
       </div>
@@ -864,5 +873,150 @@
   <script src="{{ url_for('static', path='js/pattern_filters.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_photos.js') }}" defer></script>
+
+  <div id="ashme-lightbox" class="ashme-lb" hidden aria-modal="true" role="dialog">
+    <button type="button" class="ashme-lb__close" aria-label="Close">&times;</button>
+    <button type="button" class="ashme-lb__nav ashme-lb__prev" aria-label="Previous photo">&#8249;</button>
+
+    <div class="ashme-lb__stage">
+      <img id="ashme-lb-img" src="" alt="" />
+    </div>
+
+    <button type="button" class="ashme-lb__nav ashme-lb__next" aria-label="Next photo">&#8250;</button>
+
+    <div class="ashme-lb__toolbar">
+      <span id="ashme-lb-counter"></span>
+      <span id="ashme-lb-caption"></span>
+      <div class="ashme-lb__zoom">
+        <button type="button" id="ashme-lb-zoom-out" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="ashme-lb-zoom-reset">100%</button>
+        <button type="button" id="ashme-lb-zoom-in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+  </div>
+
+  <style>
+    [data-lightbox-group] img { cursor: zoom-in; }
+    .ashme-lb[hidden] { display: none; }
+    .ashme-lb {
+      position: fixed; inset: 0; z-index: 9999;
+      background: rgba(15, 23, 42, 0.92);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .ashme-lb__stage {
+      max-width: 90vw; max-height: 82vh;
+      overflow: auto; display: flex; align-items: center; justify-content: center;
+    }
+    .ashme-lb__stage img {
+      max-width: 88vw; max-height: 80vh;
+      object-fit: contain;
+      transition: transform 0.15s ease;
+      transform-origin: center center;
+      cursor: zoom-in;
+    }
+    .ashme-lb__close, .ashme-lb__nav {
+      position: fixed; background: rgba(255,255,255,0.14);
+      color: #fff; border: none; border-radius: 999px;
+      width: 44px; height: 44px; font-size: 28px; cursor: pointer;
+      display: grid; place-items: center;
+    }
+    .ashme-lb__close { top: 16px; right: 16px; }
+    .ashme-lb__prev { left: 16px; top: 50%; transform: translateY(-50%); }
+    .ashme-lb__next { right: 16px; top: 50%; transform: translateY(-50%); }
+    .ashme-lb__toolbar {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.8); color: #fff;
+      padding: 8px 14px; border-radius: 999px;
+      display: flex; gap: 14px; align-items: center; font-size: 13px;
+    }
+    .ashme-lb__zoom button {
+      background: rgba(255,255,255,0.18); color: #fff;
+      border: none; border-radius: 6px; padding: 3px 9px; cursor: pointer;
+    }
+  </style>
+
+  <script>
+    (() => {
+      const lb = document.getElementById("ashme-lightbox");
+      const imgEl = document.getElementById("ashme-lb-img");
+      const counterEl = document.getElementById("ashme-lb-counter");
+      const captionEl = document.getElementById("ashme-lb-caption");
+      const prevBtn = lb.querySelector(".ashme-lb__prev");
+      const nextBtn = lb.querySelector(".ashme-lb__next");
+      const closeBtn = lb.querySelector(".ashme-lb__close");
+      const zoomInBtn = document.getElementById("ashme-lb-zoom-in");
+      const zoomOutBtn = document.getElementById("ashme-lb-zoom-out");
+      const zoomResetBtn = document.getElementById("ashme-lb-zoom-reset");
+
+      let groupImages = [];
+      let currentIndex = 0;
+      let scale = 1;
+
+      function applyZoom(nextScale) {
+        scale = Math.min(4, Math.max(0.5, nextScale));
+        imgEl.style.transform = `scale(${scale})`;
+        imgEl.style.cursor = scale > 1 ? "zoom-out" : "zoom-in";
+        zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+      }
+
+      function showSlide(index) {
+        if (!groupImages.length) return;
+        currentIndex = (index + groupImages.length) % groupImages.length;
+        const target = groupImages[currentIndex];
+        imgEl.src = target.dataset.fullSrc || target.currentSrc || target.src;
+        imgEl.alt = target.alt || "";
+        captionEl.textContent = target.dataset.caption || target.alt || "";
+        counterEl.textContent = `${currentIndex + 1} / ${groupImages.length}`;
+        const showNav = groupImages.length > 1;
+        prevBtn.style.display = showNav ? "grid" : "none";
+        nextBtn.style.display = showNav ? "grid" : "none";
+        applyZoom(1);
+      }
+
+      function closeLightbox() {
+        lb.hidden = true;
+        imgEl.src = "";
+        document.body.style.overflow = "";
+      }
+
+      document.addEventListener("click", (e) => {
+        const clickedImg = e.target.closest("[data-lightbox-group] img");
+        if (!clickedImg) return;
+        const groupEl = clickedImg.closest("[data-lightbox-group]");
+        groupImages = [...groupEl.querySelectorAll("img")].filter(
+          (el) => el.offsetParent !== null
+        );
+        currentIndex = groupImages.indexOf(clickedImg);
+        if (currentIndex === -1) return;
+        lb.hidden = false;
+        document.body.style.overflow = "hidden";
+        showSlide(currentIndex);
+      });
+
+      prevBtn.addEventListener("click", () => showSlide(currentIndex - 1));
+      nextBtn.addEventListener("click", () => showSlide(currentIndex + 1));
+      closeBtn.addEventListener("click", closeLightbox);
+      zoomInBtn.addEventListener("click", () => applyZoom(scale + 0.5));
+      zoomOutBtn.addEventListener("click", () => applyZoom(scale - 0.5));
+      zoomResetBtn.addEventListener("click", () => applyZoom(1));
+      imgEl.addEventListener("click", () => applyZoom(scale > 1 ? 1 : 2));
+
+      lb.addEventListener("click", (e) => {
+        if (e.target === lb) closeLightbox();
+      });
+
+      imgEl.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        applyZoom(scale + (e.deltaY < 0 ? 0.25 : -0.25));
+      }, { passive: false });
+
+      document.addEventListener("keydown", (e) => {
+        if (lb.hidden) return;
+        if (e.key === "Escape") closeLightbox();
+        if (e.key === "ArrowLeft") showSlide(currentIndex - 1);
+        if (e.key === "ArrowRight") showSlide(currentIndex + 1);
+      });
+    })();
+  </script>
 </body>
 </html>
