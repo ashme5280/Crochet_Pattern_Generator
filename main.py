@@ -411,8 +411,10 @@ async def view_pattern(
         if hasattr(storage, "object_exists") and await storage.object_exists(candidate_key):
             original_pdf_key = candidate_key
 
+    overrides = getattr(db_pattern, "admin_overrides", None) or {}
     raw_tutorials = (
         getattr(db_pattern, "effective_tutorials", None)
+        or (overrides.get("tutorials") if isinstance(overrides, dict) else None)
         or getattr(db_pattern, "tutorials_json", None)
         or getattr(db_pattern, "tutorials", None)
         or []
