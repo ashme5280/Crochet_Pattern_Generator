@@ -179,3 +179,48 @@ async def get_saved_yarn_palettes(
             "Cache-Control": resp.headers.get("cache-control", "private, max-age=0, must-revalidate"),
         },
     )
+
+
+@router.get("/search")
+async def proxy_yarn_search(
+    request: Request,
+    customer=Depends(get_current_customer),
+    http_client: httpx.AsyncClient = Depends(get_yarn_api_client),
+) -> Response:
+    if not settings.HANDOFF_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="HANDOFF_SECRET is not configured",
+        )
+
+    service_token = sign_handoff_token(
+        payload={"sub": str(customer.id), "email": customer.email},
+        secret=settings.HANDOFF_SECRET,
+        ttl_seconds=60,
+        audience="yarn_api",
+        scope="yarns_read",
+    )
+    try:
+        resp = await http_client.get(
+            "/yarns/search",
+            params=list(request.query_params.multi_items()),
+            headers={"X-Handoff-Token": service_token},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach YarnAPI search service",
+        ) from exc
+
+    out_headers: dict[str, str] = {}
+    for header in ("etag", "cache-control", "vary"):
+        if val := resp.headers.get(header):
+            out_headers[header] = val
+
+    return Response(
+        content=resp.content,
+        status_code=resp.status_code,
+        media_type=resp.headers.get("content-type", "application/json"),
+        headers=out_headers,
+    )
