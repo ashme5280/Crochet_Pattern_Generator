@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -42,6 +42,19 @@ audit_logger = logging.getLogger("ashme5280.admin_audit")
 LIBRARY_TUTORIAL_REDIS_KEY = "site:library_tutorial"
 MAX_ORIGINAL_PDF_BYTES = 50 * 1024 * 1024
 
+ALLOWED_QA_KEYS = frozenset({
+    "pattern_parsed",
+    "updated_title",
+    "sku_shopify",
+    "creator_label",
+    "profile_photo",
+    "original_pdf",
+    "additional_photos",
+    "supplies_colors_labels",
+    "videos_uploaded",
+    "progress_photos",
+})
+
 
 def _safe_pdf_filename(name: str | None) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name or "pattern.pdf").strip("._")
@@ -68,6 +81,13 @@ class TutorialOverrideItem(BaseModel):
     hidden: bool = False
 
 
+class AdminQaChecklistPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: bool | None = None
+    items: dict[str, bool] = Field(default_factory=dict)
+
+
 class PatternAdminOverrideRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     designer: str | None = Field(default=None, max_length=255)
@@ -75,8 +95,17 @@ class PatternAdminOverrideRequest(BaseModel):
     color_labels: dict[str, str | dict[str, Any]] | None = None
     supplies: list[SupplyOverrideItem] | None = None
     tutorials: list[TutorialOverrideItem] | None = None
+    qa_checklist: AdminQaChecklistPatch | None = None
     clear_keys: list[
-        Literal["title", "designer", "pattern_note", "color_labels", "supplies", "tutorials"]
+        Literal[
+            "title",
+            "designer",
+            "pattern_note",
+            "color_labels",
+            "supplies",
+            "tutorials",
+            "qa_checklist",
+        ]
     ] = Field(default_factory=list)
 
 
@@ -88,6 +117,7 @@ class PatternAdminOverrideResponse(BaseModel):
     colors: list[dict[str, Any]]
     supplies: list[dict[str, Any]]
     tutorials: list[dict[str, Any]]
+    qa_checklist: dict[str, Any] = Field(default_factory=lambda: {"hidden": False, "items": {}})
     admin_overrides: dict[str, Any]
     updated_by_admin_id: int | None
     updated_at: datetime
@@ -175,6 +205,25 @@ def _touch_pattern_admin_metadata(pattern: Pattern, admin_id: int, now_utc: date
     if hasattr(pattern, "updated_at"):
         pattern.updated_at = now_utc
     flag_modified(pattern, "admin_overrides")
+
+
+def _normalize_qa_checklist(raw_qa: Any) -> dict[str, Any]:
+    if not isinstance(raw_qa, dict):
+        return {"hidden": False, "items": {}}
+    raw_items = raw_qa.get("items")
+    items = (
+        {
+            str(k): bool(v)
+            for k, v in raw_items.items()
+            if str(k) in ALLOWED_QA_KEYS
+        }
+        if isinstance(raw_items, dict)
+        else {}
+    )
+    return {
+        "hidden": bool(raw_qa.get("hidden", False)),
+        "items": items,
+    }
 
 
 @media_router.post("/api/admin/patterns/{pattern_id}/original-pdf")
@@ -342,6 +391,23 @@ async def update_pattern_admin_overrides(
         else:
             overrides.pop("tutorials", None)
 
+    if payload.qa_checklist is not None:
+        existing_qa = _normalize_qa_checklist(overrides.get("qa_checklist"))
+        merged_items = dict(existing_qa["items"])
+        for raw_key, checked in payload.qa_checklist.items.items():
+            key_str = str(raw_key).strip()
+            if key_str in ALLOWED_QA_KEYS:
+                merged_items[key_str] = bool(checked)
+        hidden_val = (
+            bool(payload.qa_checklist.hidden)
+            if payload.qa_checklist.hidden is not None
+            else existing_qa["hidden"]
+        )
+        overrides["qa_checklist"] = {
+            "hidden": hidden_val,
+            "items": merged_items,
+        }
+
     now_utc = datetime.now(timezone.utc)
     pattern.admin_overrides = overrides
     _touch_pattern_admin_metadata(pattern, admin_customer.id, now_utc)
@@ -355,6 +421,7 @@ async def update_pattern_admin_overrides(
         or (pattern.admin_overrides or {}).get("tutorials")
         or []
     )
+    normalized_qa = _normalize_qa_checklist((pattern.admin_overrides or {}).get("qa_checklist"))
 
     return PatternAdminOverrideResponse(
         pattern_id=pattern.id,
@@ -364,6 +431,7 @@ async def update_pattern_admin_overrides(
         colors=pattern.effective_colors,
         supplies=pattern.effective_supplies,
         tutorials=list(effective_tutorials),
+        qa_checklist=normalized_qa,
         admin_overrides=pattern.admin_overrides,
         updated_by_admin_id=pattern.updated_by_admin_id,
         updated_at=getattr(pattern, "updated_at", None) or now_utc,

@@ -30,6 +30,22 @@
     return match || trimmed;
   }
 
+  function getEffectiveLabel(colorKey) {
+    const lower = (colorKey || '').toLowerCase();
+    if (!lower) return colorKey;
+
+    if (window.PatternPalette && typeof window.PatternPalette.getSavedLabels === 'function') {
+      const saved = window.PatternPalette.getSavedLabels();
+      if (saved && saved[lower]) return saved[lower];
+    }
+
+    const pill = document.querySelector(
+      `#palette-editor-details .color-pill[data-color-key="${CSS.escape(lower)}"]`
+    );
+    const baseLabel = pill?.dataset?.baseLabel || pill?.textContent?.trim();
+    return baseLabel || colorKey;
+  }
+
   function extractColorNameFromPill(pill) {
     if (pill.dataset.colorPill) {
       return normalizeColorKey(pill.dataset.colorPill);
@@ -43,7 +59,10 @@
 
   function resolveCellStyle(pill) {
     const colorKey = extractColorNameFromPill(pill);
-    const computedBg = getComputedStyle(pill).backgroundColor || '#e5e7eb';
+    const computedBg =
+      pill.dataset.defaultBg ||
+      getComputedStyle(pill).backgroundColor ||
+      '#e5e7eb';
 
     if (window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function') {
       const resolved = window.PatternPalette.getResolvedColor(colorKey, computedBg);
@@ -62,6 +81,9 @@
   }
 
   function getLegendBorder(hexOrRgb) {
+    if (window.PatternPalette && typeof window.PatternPalette.getSwatchBorder === 'function') {
+      return window.PatternPalette.getSwatchBorder(hexOrRgb);
+    }
     if (!hexOrRgb) return '1px solid rgba(17, 24, 39, 0.2)';
     const hexMatch = hexOrRgb.trim().match(/^#?([0-9a-fA-F]{6})$/);
     if (hexMatch) {
@@ -95,7 +117,8 @@
   function expandPillIntoCells(pill, targetCells, multiplier = 1) {
     const count = parsePillCount(pill) * Math.max(1, multiplier);
     const { colorKey, bg } = resolveCellStyle(pill);
-    const label = colorKey ? `${parsePillCount(pill)} ${colorKey}` : pill.textContent.trim();
+    const displayLabel = getEffectiveLabel(colorKey) || colorKey;
+    const label = displayLabel ? `${parsePillCount(pill)} ${displayLabel}` : pill.textContent.trim();
     for (let i = 0; i < count; i++) {
       targetCells.push({ bg, label, colorKey });
     }
@@ -205,7 +228,7 @@
       badge.type = 'button';
       badge.className = 'color-pill chart-legend-badge';
       badge.dataset.colorKey = resolved.key;
-      badge.textContent = resolved.key;
+      badge.textContent = getEffectiveLabel(resolved.key) || resolved.key;
       badge.style.backgroundColor = resolved.bg;
       badge.style.color = resolved.text;
       badge.style.border = getLegendBorder(resolved.bg);

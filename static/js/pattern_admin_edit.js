@@ -42,6 +42,24 @@ document.addEventListener("DOMContentLoaded", () => {
     }[ch]));
   }
 
+  function normalizeHex(value, fallback = "#e5e7eb") {
+    const raw = String(value ?? "").trim();
+    const withHash = raw.startsWith("#") ? raw : `#${raw}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+      return withHash.toLowerCase();
+    }
+    return fallback;
+  }
+
+  function computeContrastTextHex(hex) {
+    const clean = normalizeHex(hex, "#6b7280").slice(1);
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return lum > 0.55 ? "#111827" : "#ffffff";
+  }
+
   function setStatus(message, isError = false) {
     if (!statusEl) return;
     statusEl.textContent = message;
@@ -59,17 +77,18 @@ document.addEventListener("DOMContentLoaded", () => {
       .map((c) => {
         const origName = c.name || "";
         const currentLabel = c.label || c.display_name || origName;
-        const bg = c.bg_hex || "#e5e7eb";
-        const fg = c.text_hex || "#111827";
+        const bg = normalizeHex(c.bg_hex, "#e5e7eb");
+        const fg = c.text_hex || computeContrastTextHex(bg);
 
         return `
           <div class="admin-color-row"
                data-orig-name="${escapeAttr(origName)}"
-               style="display:grid;grid-template-columns:minmax(120px,1fr) 1.5fr;gap:0.5rem;align-items:center;">
+               data-initial-bg="${escapeAttr(bg)}"
+               style="display:grid;grid-template-columns:minmax(115px,1fr) 1.4fr auto 86px auto;gap:0.45rem;align-items:center;">
             <div style="display:flex;align-items:center;gap:0.4rem;">
-              <span class="color-pill"
+              <span class="color-pill js-admin-pill-preview"
                     style="cursor:default;transform:none;box-shadow:none;background-color:${escapeAttr(bg)};color:${escapeAttr(fg)};">
-                ${escapeAttr(origName)}
+                ${escapeAttr(currentLabel)}
               </span>
             </div>
             <input type="text"
@@ -79,11 +98,85 @@ document.addEventListener("DOMContentLoaded", () => {
                    value="${escapeAttr(currentLabel)}"
                    placeholder="Display label for ${escapeAttr(origName)}"
                    style="padding:0.35rem 0.5rem;font-size:0.88rem;" />
+            <input type="color"
+                   class="js-color-hex-input"
+                   data-orig-name="${escapeAttr(origName)}"
+                   value="${escapeAttr(bg)}"
+                   aria-label="Global hex color for ${escapeAttr(origName)}"
+                   title="Global hex color for ${escapeAttr(origName)}"
+                   style="width:38px;height:34px;padding:0;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;" />
+            <input type="text"
+                   class="js-color-hex-text"
+                   data-orig-name="${escapeAttr(origName)}"
+                   value="${escapeAttr(bg)}"
+                   maxlength="7"
+                   aria-label="Hex code for ${escapeAttr(origName)}"
+                   placeholder="#rrggbb"
+                   style="padding:0.35rem 0.45rem;font-size:0.82rem;font-family:monospace;" />
+            <button type="button"
+                    class="toolbar-btn secondary js-color-hex-reset"
+                    title="Reset hex for ${escapeAttr(origName)}"
+                    style="padding:0.3rem 0.5rem;font-size:0.78rem;">
+              Reset
+            </button>
           </div>
         `;
       })
       .join("");
   }
+
+  colorPillsList?.addEventListener("input", (e) => {
+    const row = e.target.closest(".admin-color-row");
+    if (!row) return;
+
+    const preview = row.querySelector(".js-admin-pill-preview");
+    const labelInput = row.querySelector(".js-color-label-input");
+    const hexInput = row.querySelector(".js-color-hex-input");
+    const hexText = row.querySelector(".js-color-hex-text");
+    const origName = row.dataset.origName || "";
+
+    if (e.target.matches(".js-color-label-input") && preview) {
+      preview.textContent = labelInput?.value?.trim() || origName;
+    } else if (e.target.matches(".js-color-hex-input")) {
+      const norm = normalizeHex(hexInput.value, row.dataset.initialBg || "#e5e7eb");
+      if (hexText) hexText.value = norm;
+      if (preview) {
+        preview.style.backgroundColor = norm;
+        preview.style.color = computeContrastTextHex(norm);
+      }
+    } else if (e.target.matches(".js-color-hex-text")) {
+      const raw = hexText.value.trim();
+      const withHash = raw.startsWith("#") ? raw : `#${raw}`;
+      if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+        const norm = withHash.toLowerCase();
+        if (hexInput) hexInput.value = norm;
+        if (preview) {
+          preview.style.backgroundColor = norm;
+          preview.style.color = computeContrastTextHex(norm);
+        }
+      }
+    }
+  });
+
+  colorPillsList?.addEventListener("click", (e) => {
+    const resetBtn = e.target.closest(".js-color-hex-reset");
+    if (!resetBtn) return;
+    const row = resetBtn.closest(".admin-color-row");
+    if (!row) return;
+
+    const initialBg = normalizeHex(row.dataset.initialBg, "#e5e7eb");
+    const initialFg = computeContrastTextHex(initialBg);
+    const hexInput = row.querySelector(".js-color-hex-input");
+    const hexText = row.querySelector(".js-color-hex-text");
+    const preview = row.querySelector(".js-admin-pill-preview");
+
+    if (hexInput) hexInput.value = initialBg;
+    if (hexText) hexText.value = initialBg;
+    if (preview) {
+      preview.style.backgroundColor = initialBg;
+      preview.style.color = initialFg;
+    }
+  });
 
   function buildSupplyRowHtml(supply = {}) {
     const itemType = supply.item_type || "yarn";
@@ -301,6 +394,30 @@ document.addEventListener("DOMContentLoaded", () => {
     return map;
   }
 
+  function collectColorOverridesFromForm() {
+    if (!colorPillsList) return {};
+    const overrides = {};
+    const rows = colorPillsList.querySelectorAll(".admin-color-row");
+    rows.forEach((row) => {
+      const origName = row.dataset.origName;
+      if (!origName) return;
+      const label = (row.querySelector(".js-color-label-input")?.value || "").trim().slice(0, 32);
+      const rawHex = (
+        row.querySelector(".js-color-hex-text")?.value ||
+        row.querySelector(".js-color-hex-input")?.value ||
+        ""
+      ).trim();
+      const withHash = rawHex.startsWith("#") ? rawHex : `#${rawHex}`;
+      const bgHex = /^#[0-9a-fA-F]{6}$/.test(withHash) ? withHash.toLowerCase() : null;
+
+      overrides[origName] = {
+        ...(label ? { label } : {}),
+        ...(bgHex ? { bg_hex: bgHex, text_hex: computeContrastTextHex(bgHex) } : {}),
+      };
+    });
+    return overrides;
+  }
+
   function formatPillLabel(pill, nextLabel) {
     const count = (pill.dataset.pillCount || "").trim();
     const stitch = (pill.dataset.pillStitch || "").trim();
@@ -336,11 +453,17 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!c.name) return;
         const nextLabel = c.label || c.name;
         const key = c.name.toLowerCase();
+        const nextBg = normalizeHex(c.bg_hex, "#e5e7eb");
+        const nextFg = c.text_hex || computeContrastTextHex(nextBg);
 
         document
           .querySelectorAll(`[data-color-pill="${CSS.escape(c.name)}"]`)
           .forEach((pill) => {
             pill.dataset.baseLabel = nextLabel;
+            pill.dataset.defaultBg = nextBg;
+            pill.dataset.defaultText = nextFg;
+            pill.style.backgroundColor = nextBg;
+            pill.style.color = nextFg;
             pill.textContent = formatPillLabel(pill, nextLabel);
           });
 
@@ -349,6 +472,23 @@ document.addEventListener("DOMContentLoaded", () => {
         );
         if (labelInput) {
           labelInput.dataset.defaultLabel = nextLabel;
+        }
+
+        const colorInput = document.querySelector(
+          `.palette-color-input[data-color-key="${CSS.escape(key)}"]`
+        );
+        if (colorInput) {
+          colorInput.dataset.defaultBg = nextBg;
+          colorInput.dataset.defaultText = nextFg;
+          colorInput.value = nextBg;
+        }
+      });
+
+      document.querySelectorAll("#admin-color-pills-list .admin-color-row").forEach((row) => {
+        const name = row.dataset.origName;
+        const match = data.colors.find((c) => c.name === name);
+        if (match && match.bg_hex) {
+          row.dataset.initialBg = normalizeHex(match.bg_hex, row.dataset.initialBg || "#e5e7eb");
         }
       });
 
@@ -441,6 +581,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const designer = String(formData.get("designer") || "").trim();
     const patternNote = String(formData.get("pattern_note") || "");
     const colorLabels = collectColorLabelsFromForm();
+    const colorOverrides = collectColorOverridesFromForm();
     const supplies = collectSuppliesFromForm();
     const tutorials = collectTutorialsFromForm();
 
@@ -461,6 +602,7 @@ document.addEventListener("DOMContentLoaded", () => {
         designer,
         pattern_note: patternNote,
         color_labels: colorLabels,
+        color_overrides: colorOverrides,
         supplies,
         tutorials,
       });
@@ -489,7 +631,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const updated = await sendOverridePatch({
-        clear_keys: ["title", "designer", "pattern_note", "color_labels", "supplies", "tutorials"],
+        clear_keys: ["title", "designer", "pattern_note", "color_labels", "color_overrides", "supplies", "tutorials"],
       });
       applyLiveDomUpdates(updated);
       setStatus("Overrides reset to parsed pattern.");

@@ -212,9 +212,14 @@ _REPEAT_BLOCK_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Matches optional count + optional stitch + color name (with optional space and trailing punctuation)
+# Matches optional count + optional stitch + color name + optional trailing stitch qualifier
 _SINGLE_COLOR_RUN_RE = re.compile(
-    r"^(?:(?P<count>\d+)\s*)?(?:(?P<stitch>sc|hdc|dc|tr|sl\s*st)\s+)?(?P<color>[A-Za-z][A-Za-z0-9\s\-/]*?)[.;]*$",
+    r"^(?:(?P<count>\d+)\s*)?(?:(?P<stitch>sc|hdc|dc|tr|sl\s*st)\s+)?(?P<color>[A-Za-z][A-Za-z0-9\s\-/]*?)(?:\s*\((?P<qualifier>(?:blo|flo|tbl)(?:\s+(?:sc|hdc|dc|tr))?|(?:sc|hdc|dc|tr))\))?[.;]*$",
+    re.IGNORECASE,
+)
+
+_TRAILING_QUALIFIER_RE = re.compile(
+    r"\s*\((?:blo|flo|tbl)(?:\s+(?:sc|hdc|dc|tr))?|(?:sc|hdc|dc|tr)\)\s*$",
     re.IGNORECASE,
 )
 
@@ -358,14 +363,23 @@ def _parse_single_color_run(
     raw_color: str,
     loop: LoopType,
     stitch_code: CanonicalStitchCode = CanonicalStitchCode.SC,
+    qualifier: str | None = None,
 ) -> StitchToken:
-    color_clean = " ".join(raw_color.split()).strip(" .;")
+    color_clean = _TRAILING_QUALIFIER_RE.sub("", raw_color or "")
+    color_clean = " ".join(color_clean.split()).strip(" .;")
     color_clean = _COLOR_TYPO_MAP.get(color_clean.lower(), color_clean)
     count = int(count_str) if count_str else 1
+
+    resolved_loop = loop
+    if qualifier and re.search(r"\bblo\b", qualifier, re.IGNORECASE):
+        resolved_loop = LoopType.BLO
+    elif qualifier and re.search(r"\bflo\b", qualifier, re.IGNORECASE):
+        resolved_loop = LoopType.FLO
+
     return StitchToken(
         code=stitch_code,
         count=count,
-        loop=loop,
+        loop=resolved_loop,
         color=color_clean,
     )
 
@@ -469,7 +483,14 @@ def _parse_tapestry_row_body(
                 raise ValueError(
                     f"Row {row_num or '?'}: could not parse tapestry token {part!r} in context {normalized!r}"
                 )
-            out.append(_parse_single_color_run(m.group("count"), m.group("color"), loop))
+            out.append(
+                _parse_single_color_run(
+                    m.group("count"),
+                    m.group("color"),
+                    loop,
+                    qualifier=m.groupdict().get("qualifier"),
+                )
+            )
         return out
 
     for idx, (is_repeat, payload) in enumerate(segments):

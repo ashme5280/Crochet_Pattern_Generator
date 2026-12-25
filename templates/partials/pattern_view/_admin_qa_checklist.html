@@ -1,0 +1,38 @@
+{% if is_admin %}
+<section id="admin-qa-checklist"
+         class="admin-qa-card"
+         data-pattern-id="{{ pattern.id }}"
+         data-hidden="{{ 'true' if qa_checklist.hidden else 'false' }}"
+         {% if qa_checklist.hidden %}hidden{% endif %}>
+  <div class="admin-qa-header">
+    <strong>Admin QA Checklist</strong>
+    <span id="admin-qa-progress">0 / 10</span>
+    <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
+  </div>
+  <ul class="admin-qa-list">
+    {% set tasks = [
+      ("pattern_parsed", "Pattern Parsed Correctly"),
+      ("updated_title", "Updated Title"),
+      ("sku_shopify", "SKU Tag Uploaded, and in Shopify"),
+      ("creator_label", "Creator label Updated"),
+      ("profile_photo", "Profile Photo Uploaded"),
+      ("original_pdf", "Original PDF Uploaded"),
+      ("additional_photos", "Additional Photos Uploaded"),
+      ("supplies_colors_labels", "Supplies List, Color Pills and Labels Updated"),
+      ("videos_uploaded", "Videos Uploaded"),
+      ("progress_photos", "Progress Photos Uploaded")
+    ] %}
+    {% for key, label in tasks %}
+      <li>
+        <label>
+          <input type="checkbox"
+                 class="js-qa-item"
+                 data-qa-key="{{ key }}"
+                 {% if qa_checklist.items.get(key) %}checked{% endif %} />
+          <span>{{ label }}</span>
+        </label>
+      </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

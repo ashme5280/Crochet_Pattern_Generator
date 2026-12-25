@@ -145,6 +145,24 @@ def _resolve_original_pdf_filename(db_pattern: Pattern, pattern_id: uuid.UUID) -
     return safe if safe.lower().endswith(".pdf") else f"{safe}.pdf"
 
 
+def _extract_admin_qa_checklist(overrides: object, *, is_admin: bool) -> dict[str, Any]:
+    if not is_admin or not isinstance(overrides, dict):
+        return {"hidden": False, "items": {}}
+    raw_qa = overrides.get("qa_checklist")
+    if not isinstance(raw_qa, dict):
+        return {"hidden": False, "items": {}}
+    raw_items = raw_qa.get("items")
+    items = (
+        {str(k): bool(v) for k, v in raw_items.items()}
+        if isinstance(raw_items, dict)
+        else {}
+    )
+    return {
+        "hidden": bool(raw_qa.get("hidden", False)),
+        "items": items,
+    }
+
+
 def extract_youtube_video_id(raw_url: str | None) -> tuple[str | None, int]:
     if not raw_url:
         return None, 0
@@ -419,9 +437,17 @@ async def upload_pattern(
 
         if not skip_parse and refresh:
             try:
-                await parse_pdf_with_cache(pdf_bytes, force_refresh=True)
+                parsed_doc = await parse_pdf_with_cache(pdf_bytes, force_refresh=True)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            rebuilt = build_pattern_orm(parsed_doc, source_filename=file.filename)
+            if hasattr(db_pattern, "ast_json"):
+                db_pattern.ast_json = getattr(rebuilt, "ast_json", None)
+            if hasattr(db_pattern, "compiled_colors") and hasattr(rebuilt, "compiled_colors"):
+                db_pattern.compiled_colors = rebuilt.compiled_colors
+            if hasattr(db_pattern, "sections") and hasattr(rebuilt, "sections"):
+                db_pattern.sections = rebuilt.sections
 
         await db.commit()
         await db.refresh(db_pattern)
@@ -526,6 +552,8 @@ async def view_pattern(
     visible_tutorials = [t for t in all_tutorials if not t.get("hidden")]
 
     view_ctx = await get_view_context(request, customer)
+    is_admin = bool(view_ctx["effective_is_admin"])
+    qa_checklist = _extract_admin_qa_checklist(overrides, is_admin=is_admin)
 
     return templates.TemplateResponse(
         request=request,
@@ -538,7 +566,8 @@ async def view_pattern(
             "actual_is_admin": view_ctx["actual_is_admin"],
             "view_as": view_ctx["view_as"],
             "effective_is_member": view_ctx["effective_is_member"],
-            "is_admin": view_ctx["effective_is_admin"],
+            "is_admin": is_admin,
+            "qa_checklist": qa_checklist,
             "has_original_pdf": bool(original_pdf_key),
             "effective_title": db_pattern.effective_title,
             "effective_designer": db_pattern.effective_designer or "Unknown",

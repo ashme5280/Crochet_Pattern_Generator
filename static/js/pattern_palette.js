@@ -43,6 +43,13 @@
       .replace(/"/g, '&quot;');
   }
 
+  function normalizeHex(val) {
+    if (!val) return null;
+    const s = String(val).trim();
+    const withHash = s.startsWith('#') ? s : `#${s}`;
+    return /^#[0-9a-fA-F]{6}$/.test(withHash) ? withHash.toLowerCase() : null;
+  }
+
   function cleanColorToken(rawKey) {
     if (!rawKey) return '';
     const cleaned = String(rawKey)
@@ -228,8 +235,9 @@
   }
 
   function resolveDefaultShade(colorKey, rawDefaultBg) {
-    const isPlaceholder = !rawDefaultBg || rawDefaultBg.toLowerCase() === '#e5e7eb';
-    if (!isPlaceholder) return rawDefaultBg;
+    const normalized = normalizeHex(rawDefaultBg);
+    const isPlaceholder = !normalized || normalized === '#e5e7eb';
+    if (!isPlaceholder) return normalized;
 
     const probe = document.createElement('span');
     probe.style.color = colorKey.toLowerCase().replace(/\s+/g, '');
@@ -265,11 +273,13 @@
     if (!key) return null;
 
     if (typeof entry === 'string') {
+      const hex = normalizeHex(entry);
+      if (!hex) return null;
       return {
         key,
         value: {
-          bg: entry,
-          text: getContrastTextHex(entry),
+          bg: hex,
+          text: getContrastTextHex(hex),
           source: 'custom_hex',
           yarn_id: null,
           snapshot: null,
@@ -277,7 +287,8 @@
       };
     }
 
-    const bg = entry?.bg || entry?.hex || '#e5e7eb';
+    const bg = normalizeHex(entry?.bg || entry?.hex);
+    if (!bg) return null;
     const rawSnapshot = entry?.snapshot || entry?.yarn_snapshot || null;
     const isYarnApi =
       entry?.source === 'yarn_api' || Boolean(entry?.yarn_id && rawSnapshot);
@@ -297,7 +308,7 @@
       key,
       value: {
         bg,
-        text: entry?.text || entry?.pill_text_hex || getContrastTextHex(bg),
+        text: normalizeHex(entry?.text || entry?.pill_text_hex) || getContrastTextHex(bg),
         source: isYarnApi ? 'yarn_api' : 'custom_hex',
         yarn_id: isYarnApi ? (entry?.yarn_id ?? null) : null,
         snapshot,
@@ -430,7 +441,7 @@
         picker.dataset.colorKey = normalized;
         picker.dataset.defaultBg = resolveDefaultShade(
           normalized,
-          picker.dataset.defaultBg || picker.value
+          picker.dataset.defaultBg || pill?.dataset?.defaultBg || picker.value
         );
       }
       if (labelInput) {
@@ -470,7 +481,8 @@
     Object.entries(savedPalette || {}).forEach(([rawKey, shades]) => {
       const colorKey = normalizeRowColorKey(rawKey);
       const lower = colorKey.toLowerCase();
-      const bg = typeof shades === 'string' ? shades : shades?.bg;
+      const rawBg = typeof shades === 'string' ? shades : shades?.bg;
+      const bg = normalizeHex(rawBg);
       if (colorKey && activeKeySet.has(lower) && bg) {
         resolvedByLower.set(lower, bg);
       }
@@ -513,15 +525,16 @@
 
   window.applyColorToPills = function (rawColorKey, bgHex) {
     const colorKey = normalizeRowColorKey(rawColorKey);
-    if (!colorKey || !bgHex) return;
+    const normBg = normalizeHex(bgHex);
+    if (!colorKey || !normBg) return;
 
     const lower = colorKey.toLowerCase();
-    const resolvedText = getContrastTextHex(bgHex);
-    const resolvedBorder = getSwatchBorder(bgHex);
+    const resolvedText = getContrastTextHex(normBg);
+    const resolvedBorder = getSwatchBorder(normBg);
 
     document.querySelectorAll('.color-pill[data-color-key]').forEach(pill => {
       if (normalizeRowColorKey(pill.dataset.colorKey).toLowerCase() === lower) {
-        pill.style.backgroundColor = bgHex;
+        pill.style.backgroundColor = normBg;
         pill.style.color = resolvedText;
         pill.style.border = resolvedBorder;
       }
@@ -532,8 +545,8 @@
         !el.disabled &&
         normalizeRowColorKey(el.dataset.colorKey).toLowerCase() === lower
     );
-    if (picker && picker.value.toLowerCase() !== bgHex.toLowerCase()) {
-      picker.value = bgHex;
+    if (picker && picker.value.toLowerCase() !== normBg) {
+      picker.value = normBg;
     }
   };
 
@@ -586,15 +599,16 @@
 
   window.updateColorShade = function (rawColorKey, newBgHex) {
     const colorKey = normalizeRowColorKey(rawColorKey);
-    if (!colorKey || !newBgHex || !activeKeySet.has(colorKey.toLowerCase())) return;
+    const normBg = normalizeHex(newBgHex);
+    if (!colorKey || !normBg || !activeKeySet.has(colorKey.toLowerCase())) return;
 
     const storageKey = getActivePaletteKey();
-    const textHex = getContrastTextHex(newBgHex);
-    window.applyColorToPills(colorKey, newBgHex);
+    const textHex = getContrastTextHex(normBg);
+    window.applyColorToPills(colorKey, normBg);
 
     const saved = readSavedPalette(storageKey);
     saved[colorKey] = {
-      bg: newBgHex,
+      bg: normBg,
       text: textHex,
       source: 'custom_hex',
       yarn_id: null,
@@ -656,7 +670,7 @@
         ([k]) => normalizeRowColorKey(k).toLowerCase() === key.toLowerCase()
       );
       const entryVal = matchedEntry?.[1];
-      const savedBg = typeof entryVal === 'string' ? entryVal : entryVal?.bg;
+      const savedBg = normalizeHex(typeof entryVal === 'string' ? entryVal : entryVal?.bg);
       const bg = savedBg || resolveDefaultShade(key, fallbackBg);
       return {
         key,
@@ -675,7 +689,7 @@
 
   function normalizeYarnApiItem(y) {
     const line = y?.yarn_line || {};
-    const hex = y?.hex_color || y?.hex || '#e5e7eb';
+    const hex = normalizeHex(y?.hex_color || y?.hex) || '#e5e7eb';
     const colorway = y?.brand_color_name || y?.colorway || y?.name || 'Unknown';
     const brand = line.brand || y?.brand || 'Unknown Brand';
     const productLine = line.product_name || y?.line || null;
@@ -772,7 +786,7 @@
         const li = document.createElement('li');
         li.style.cssText =
           'display:flex; align-items:center; gap:0.65rem; padding:0.45rem 0.6rem; border:1px solid #e5e7eb; border-radius:8px; cursor:pointer;';
-        const swatchHex = /^#[0-9a-fA-F]{6}$/.test(y.hex || '') ? y.hex : '#e5e7eb';
+        const swatchHex = normalizeHex(y.hex) || '#e5e7eb';
         li.innerHTML = `
           <span style="width:28px; height:28px; border-radius:6px; border:1px solid rgba(0,0,0,0.12); flex-shrink:0; background:${swatchHex};"></span>
           <div style="min-width:0; line-height:1.25;">
@@ -794,7 +808,7 @@
     const yarn = normalizeYarnApiItem(rawYarn);
     if (!activeYarnSlotKey || !yarn) return;
     const slotKey = activeYarnSlotKey;
-    const hex = yarn.hex || '#e5e7eb';
+    const hex = normalizeHex(yarn.hex) || '#e5e7eb';
     const textHex = getContrastTextHex(hex);
     const snapshot = {
       brand: yarn.brand || 'Unknown Brand',
@@ -950,7 +964,7 @@
         const swatchStrip = swatches
           .slice(0, 10)
           .map(s => {
-            const swatchHex = /^#[0-9a-fA-F]{6}$/.test(s.hex || '') ? s.hex : '#e5e7eb';
+            const swatchHex = normalizeHex(s.hex) || '#e5e7eb';
             return `<span style="width:20px; height:20px; border-radius:4px; border:1px solid rgba(0,0,0,0.14); display:inline-block; background:${swatchHex};"></span>`;
           })
           .join('');
@@ -1011,7 +1025,7 @@
         }),
       ].join('');
 
-      const initialHex = defaultSwatchIdx >= 0 ? (swatches[defaultSwatchIdx].hex || slot.currentHex) : slot.currentHex;
+      const initialHex = defaultSwatchIdx >= 0 ? (normalizeHex(swatches[defaultSwatchIdx].hex) || slot.currentHex) : slot.currentHex;
 
       row.innerHTML = `
         <strong style="font-size:0.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(slot.label)}</strong>
@@ -1030,7 +1044,7 @@
           return;
         }
         const chosen = swatches[Number(selectEl.value)];
-        toSwatchEl.style.background = chosen?.hex || slot.currentHex;
+        toSwatchEl.style.background = normalizeHex(chosen?.hex) || slot.currentHex;
       });
 
       rowsEl.appendChild(row);
@@ -1091,7 +1105,7 @@
         usedIndices.add(bestIdx);
         selectEl.value = String(bestIdx);
         if (toSwatchEl) {
-          toSwatchEl.style.background = swatches[bestIdx].hex || slot.currentHex;
+          toSwatchEl.style.background = normalizeHex(swatches[bestIdx].hex) || slot.currentHex;
         }
       }
     });
@@ -1111,7 +1125,7 @@
       const yarn = swatches[Number(selectEl.value)];
       if (!yarn) return;
 
-      const hex = yarn.hex || '#e5e7eb';
+      const hex = normalizeHex(yarn.hex) || '#e5e7eb';
       nextOverrides[slotKey] = {
         bg: hex,
         text: getContrastTextHex(hex),

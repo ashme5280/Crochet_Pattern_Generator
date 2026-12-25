@@ -306,13 +306,17 @@
           <input type="text"
                  id="library-search"
                  class="library-search-input"
-                 placeholder="Search patterns by title, designer, or yarn..."
+                 placeholder="Search patterns by title or sku"
                  oninput="filterAndSortLibrary()" />
 
           <select id="library-sort"
                   class="library-sort-select"
                   onchange="filterAndSortLibrary()">
-            <option value="default">Sort: Default Order</option>
+            <option value="default" selected>Sort: Default Order</option>
+            <option value="all">All</option>
+            <option value="my-patterns">My Patterns</option>
+            <option value="free">Free Patterns</option>
+            <option value="purchased">My Purchased</option>
             <option value="title-asc">Title (A → Z)</option>
             <option value="title-desc">Title (Z → A)</option>
             <option value="designer-asc">Designer (A → Z)</option>
@@ -333,10 +337,14 @@
             {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
             {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
             {% set req_tag = (p.required_tier or '')|trim|lower %}
+            {% set is_free = (req_tag == '') %}
             <li class="pattern-item"
                 data-pattern-id="{{ p.id }}"
                 data-title="{{ (display_title or '')|lower }}"
                 data-designer="{{ (display_designer or '')|lower }}"
+                data-sku="{{ req_tag }}"
+                data-is-free="{{ '1' if is_free else '0' }}"
+                data-can-open="{{ '1' if can_open else '0' }}"
                 data-order="{{ loop.index0 }}">
               <div>
                 <div>
@@ -378,7 +386,7 @@
         </ul>
 
         <div id="library-empty-msg" class="library-empty-msg">
-          No patterns match your search.
+          No patterns match your current search or filter.
         </div>
       {% else %}
         <p class="meta">No patterns available in the catalog yet.</p>
@@ -426,60 +434,6 @@
       }
     }
 
-    function filterAndSortLibrary() {
-      const listEl = document.getElementById('pattern-list');
-      if (!listEl) return;
-
-      const query = (document.getElementById('library-search')?.value || '').trim().toLowerCase();
-      const sortMode = document.getElementById('library-sort')?.value || 'default';
-      const items = Array.from(listEl.querySelectorAll('.pattern-item'));
-
-      const sorted = items.slice().sort((a, b) => {
-        const titleA = a.dataset.title || '';
-        const titleB = b.dataset.title || '';
-        const desA = a.dataset.designer || '';
-        const desB = b.dataset.designer || '';
-        const orderA = parseInt(a.dataset.order || '0', 10);
-        const orderB = parseInt(b.dataset.order || '0', 10);
-
-        if (sortMode === 'title-asc') return titleA.localeCompare(titleB) || (orderA - orderB);
-        if (sortMode === 'title-desc') return titleB.localeCompare(titleA) || (orderA - orderB);
-        if (sortMode === 'designer-asc') {
-          if (!desA && desB) return 1;
-          if (desA && !desB) return -1;
-          return desA.localeCompare(desB) || titleA.localeCompare(titleB);
-        }
-        return orderA - orderB;
-      });
-
-      let visibleCount = 0;
-      sorted.forEach(item => {
-        listEl.appendChild(item);
-        const matches = !query || item.textContent.toLowerCase().includes(query);
-        item.style.display = matches ? 'flex' : 'none';
-        if (matches) visibleCount += 1;
-      });
-
-      renderLibraryProgressBadges();
-
-      const countEl = document.getElementById('library-count');
-      if (countEl) {
-        countEl.textContent = `Showing ${visibleCount} of ${items.length} patterns`;
-      }
-      const emptyEl = document.getElementById('library-empty-msg');
-      if (emptyEl) {
-        emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
-      }
-    }
-
-    function resetLibraryFilters() {
-      const searchInput = document.getElementById('library-search');
-      const sortSelect = document.getElementById('library-sort');
-      if (searchInput) searchInput.value = '';
-      if (sortSelect) sortSelect.value = 'default';
-      filterAndSortLibrary();
-    }
-
     function getSavedRowStatsForPattern(patternId) {
       if (!patternId || !CURRENT_CUSTOMER_ID) return { doneRows: 0, partialSts: 0 };
 
@@ -514,6 +468,45 @@
       return { doneRows, partialSts };
     }
 
+    function getPatternProgressScore(patternId) {
+      const { doneRows, partialSts } = getSavedRowStatsForPattern(patternId);
+      return {
+        hasProgress: doneRows > 0 || partialSts > 0,
+        doneRows,
+        partialSts,
+      };
+    }
+
+    function getDefaultBucket(item, progress) {
+      const isFree = item.dataset.isFree === '1';
+      const canOpen = item.dataset.canOpen === '1';
+
+      if (progress.hasProgress) return 1; // 1. > 0% progress
+      if (isFree) return 2;                // 2. Free (no tier)
+      if (canOpen) return 3;               // 3. Accessible / purchased SKUs
+      return 4;                            // 4. Purchase required / locked
+    }
+
+    function matchesSortFilter(item, sortMode, progress) {
+      const isFree = item.dataset.isFree === '1';
+      const canOpen = item.dataset.canOpen === '1';
+      const isPurchaseRequired = (item.dataset.sku || '').startsWith('sku-') && !canOpen;
+
+      switch (sortMode) {
+        case 'all':
+          return true;
+        case 'my-patterns':
+          return progress.hasProgress;
+        case 'free':
+          return isFree;
+        case 'purchased':
+          return !isFree && canOpen;
+        case 'default':
+        default:
+          return !isPurchaseRequired;
+      }
+    }
+
     function renderLibraryProgressBadges() {
       document.querySelectorAll('#pattern-list .pattern-item').forEach(item => {
         const badge = item.querySelector('[data-progress-badge]');
@@ -537,19 +530,93 @@
       });
     }
 
+    function filterAndSortLibrary() {
+      const listEl = document.getElementById('pattern-list');
+      if (!listEl) return;
+
+      const query = (document.getElementById('library-search')?.value || '').trim().toLowerCase();
+      const sortMode = document.getElementById('library-sort')?.value || 'default';
+      const items = Array.from(listEl.querySelectorAll('.pattern-item'));
+
+      renderLibraryProgressBadges();
+
+      const decorated = items.map(item => ({
+        item,
+        progress: getPatternProgressScore(item.dataset.patternId),
+      }));
+
+      const sorted = decorated.slice().sort((a, b) => {
+        const titleA = a.item.dataset.title || '';
+        const titleB = b.item.dataset.title || '';
+        const desA = a.item.dataset.designer || '';
+        const desB = b.item.dataset.designer || '';
+        const orderA = parseInt(a.item.dataset.order || '0', 10);
+        const orderB = parseInt(b.item.dataset.order || '0', 10);
+
+        if (sortMode === 'title-asc') return titleA.localeCompare(titleB) || (orderA - orderB);
+        if (sortMode === 'title-desc') return titleB.localeCompare(titleA) || (orderA - orderB);
+        if (sortMode === 'designer-asc') {
+          if (!desA && desB) return 1;
+          if (desA && !desB) return -1;
+          return desA.localeCompare(desB) || titleA.localeCompare(titleB);
+        }
+
+        const bucketA = getDefaultBucket(a.item, a.progress);
+        const bucketB = getDefaultBucket(b.item, b.progress);
+        if (bucketA !== bucketB) return bucketA - bucketB;
+
+        if (bucketA === 1 && b.progress.doneRows !== a.progress.doneRows) {
+          return b.progress.doneRows - a.progress.doneRows;
+        }
+        return titleA.localeCompare(titleB) || (orderA - orderB);
+      });
+
+      let visibleCount = 0;
+      sorted.forEach(({ item, progress }) => {
+        listEl.appendChild(item);
+
+        const title = item.dataset.title || '';
+        const designer = item.dataset.designer || '';
+        const sku = item.dataset.sku || '';
+        const searchMatch = !query || title.includes(query) || sku.includes(query) || designer.includes(query);
+        const filterMatch = matchesSortFilter(item, sortMode, progress);
+
+        const show = searchMatch && filterMatch;
+        item.style.display = show ? 'flex' : 'none';
+        if (show) visibleCount += 1;
+      });
+
+      const countEl = document.getElementById('library-count');
+      if (countEl) {
+        countEl.textContent = `Showing ${visibleCount} of ${items.length} patterns`;
+      }
+      const emptyEl = document.getElementById('library-empty-msg');
+      if (emptyEl) {
+        emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
+      }
+    }
+
+    function resetLibraryFilters() {
+      const searchInput = document.getElementById('library-search');
+      const sortSelect = document.getElementById('library-sort');
+      if (searchInput) searchInput.value = '';
+      if (sortSelect) sortSelect.value = 'default';
+      filterAndSortLibrary();
+    }
+
     async function hydrateLibraryProgressFromServer() {
       if (!CURRENT_CUSTOMER_ID || !document.getElementById('pattern-list')) return;
       try {
         const resp = await fetch('/api/progress/summary', { credentials: 'same-origin' });
         if (!resp.ok) return;
         serverProgressSummary = await resp.json();
-        renderLibraryProgressBadges();
+        filterAndSortLibrary();
       } catch (_) {
-        // Keep localStorage-derived badges on network error
+        // Keep localStorage-derived badges and sorting on network error
       }
     }
 
-    renderLibraryProgressBadges();
+    filterAndSortLibrary();
     hydrateLibraryProgressFromServer();
   </script>
 </body>
