@@ -1,9 +1,12 @@
 {% if is_admin %}
+  {% set qa_data = qa_checklist if (qa_checklist is defined and qa_checklist is mapping) else {} %}
+  {% set qa_items = qa_data.get("items") if (qa_data.get("items") is mapping) else {} %}
+  {% set qa_hidden = qa_data.get("hidden", false) %}
 <section id="admin-qa-checklist"
          class="admin-qa-card"
          data-pattern-id="{{ pattern.id }}"
-         data-hidden="{{ 'true' if qa_checklist.hidden else 'false' }}"
-         {% if qa_checklist.hidden %}hidden{% endif %}>
+         data-hidden="{{ 'true' if qa_hidden else 'false' }}"
+         {% if qa_hidden %}hidden{% endif %}>
   <div class="admin-qa-header">
     <strong>Admin QA Checklist</strong>
     <span id="admin-qa-progress">0 / 10</span>
@@ -28,7 +31,7 @@
           <input type="checkbox"
                  class="js-qa-item"
                  data-qa-key="{{ key }}"
-                 {% if qa_checklist.items.get(key) %}checked{% endif %} />
+                 {% if qa_items.get(key, false) %}checked{% endif %} />
           <span>{{ label }}</span>
         </label>
       </li>
