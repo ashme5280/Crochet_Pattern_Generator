@@ -539,6 +539,8 @@
   const YARN_API_BASE = '/apps/yarn/api';
   let activeYarnSlotKey = null;
   let yarnSearchTimer = null;
+  let yarnSearchController = null;
+  let yarnRequestSeq = 0;
 
   function normalizeYarnApiItem(y) {
     const line = y?.yarn_line || {};
@@ -560,6 +562,7 @@
       name: colorway,
       weight,
       hex,
+      delta_e: typeof y?.delta_e === 'number' ? y.delta_e : null,
       skein_yards: line.yards_length ?? y?.skein_yards ?? null,
       skein_grams: line.net_weight_amount ?? y?.skein_grams ?? null,
     };
@@ -589,11 +592,16 @@
     const resultsList = document.getElementById('yarn-results-list');
     if (!resultsList) return;
 
+    const seq = ++yarnRequestSeq;
+    if (yarnSearchController) yarnSearchController.abort();
+    yarnSearchController = new AbortController();
+
+    const rawQuery = searchInput ? searchInput.value.trim() : '';
     const params = new URLSearchParams();
     if (matchHex) {
       params.set('match_hex', matchHex);
-    } else if (searchInput && searchInput.value.trim()) {
-      params.set('q', searchInput.value.trim());
+    } else if (rawQuery) {
+      params.set('q', rawQuery);
     }
     if (weightFilter && weightFilter.value) {
       params.set('weight', weightFilter.value);
@@ -602,13 +610,26 @@
     resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">Loading yarns...</li>';
 
     try {
-      const res = await fetch(`${YARN_API_BASE}/search?${params.toString()}`);
+      const res = await fetch(`${YARN_API_BASE}/search?${params.toString()}`, {
+        signal: yarnSearchController.signal,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (seq !== yarnRequestSeq) return;
+
       const rawYarns = Array.isArray(data)
         ? data
         : (data.results || data.items || data.yarns || data.data?.items || []);
-      const yarns = rawYarns.map(normalizeYarnApiItem);
+      let yarns = rawYarns.map(normalizeYarnApiItem);
+
+      if (matchHex) {
+        const target = matchHex.toLowerCase();
+        yarns = [...yarns].sort((a, b) => {
+          const da = typeof a.delta_e === 'number' ? a.delta_e : colorDistanceSq(target, a.hex);
+          const db = typeof b.delta_e === 'number' ? b.delta_e : colorDistanceSq(target, b.hex);
+          return da - db;
+        });
+      }
 
       if (!Array.isArray(yarns) || yarns.length === 0) {
         resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">No matching yarns found.</li>';
@@ -632,6 +653,7 @@
         resultsList.appendChild(li);
       });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       resultsList.innerHTML = '<li style="color:#b91c1c; font-size:0.85rem;">Could not load yarns from YarnAPI.</li>';
       console.error('YarnAPI search failed:', err);
     }
