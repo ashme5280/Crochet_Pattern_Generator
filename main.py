@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.routers import palettes as palettes_router, yarn_proxy
 from database import get_db
 from models.customer import (
     ModerationStatus,
@@ -90,6 +91,8 @@ app.include_router(auth_router)
 app.include_router(pattern_admin_router)
 app.include_router(pattern_media_router)
 app.include_router(progress_photos.router)
+app.include_router(yarn_proxy.router)
+app.include_router(palettes_router.router)
 
 
 BASE_DIR = Path(__file__).resolve().parent

@@ -9,9 +9,12 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
   - Queries the **Shopify Admin GraphQL API** for customer tags (`membership_tier`, `is_active_member`, and full normalized tag sets cached in Redis sessions) and supports HMAC-SHA256 verified **`POST /webhooks/shopify/customers-update`** webhooks where configured.
   - Enforces three-tier pattern visibility in `can_access_pattern()`:
     - **Blank tag:** Free patterns accessible to all signed-in accounts.
-    - **`sku-<sku>` tag:** Paid individual patterns unlocked for buyers whose Shopify account carries that tag (automated via Shopify Flow using `sku-{{ lineItemsForeachitem.sku | downcase | strip }}` on paid orders).
+    - **`sku-<sku>` tag:** Paid individual patterns unlocked for buyers whose Shopify account carries that tag (automated via Shopify Flow using `sku-{{ item.sku | downcase | strip }}` inside a loop over `order.lineItems` on paid orders).
     - **Membership tags (e.g., `the-knotty-club`, `appstle_member`):** Member-exclusive patterns and features gated to active Appstle subscribers.
   - Enforces Admin-only upload, override, and media management controls.
+- **YarnAPI Saved Palette Proxy & Handoff Auth (`app/routers/yarn_proxy.py`, `app/routers/palettes.py`, `handoff.py`):**
+  - Proxies saved palette requests from `Pattern_Generator` to `YarnAPI` (`/apps/yarn/api/palettes/saved`) using short-lived HMAC-SHA256 `X-Handoff-Token` headers signed and verified via stdlib-only `handoff.py` (`sign_handoff_token` / `verify_handoff_token`).
+  - Exposes `/api/palettes/saved` routes in `app/routers/palettes.py` with handoff verification and forwards `ETag`, `Cache-Control`, and `304 Not Modified` responses cleanly.
 - **Hybrid PDF-to-AST Ingestion (`services/pdf_parser.py`):**
   - Uses **PyMuPDF** (`fitz`) to extract clean, column-ordered text while stripping repeating page headers and footers.
   - Deterministically parses row-by-row tapestry color runs and repeat blocks (`[1 Lt Green, 2 Neon] × 2`) in Python for zero-token row accuracy, paired with OpenRouter structured outputs (`gpt-4o-mini`) to extract supplies, yarn brands, skein counts, gauge, and per-pattern colorway aliases.
@@ -45,7 +48,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 ## Access Control & Shopify Flow Tagging
 
 1. Configure `APPSTLE_MEMBER_TAGS` (for example, `appstle_member,the-knotty-club`) so active subscribers unlock member-exclusive patterns and features.
-2. In **Shopify Flow** on **Order paid**, loop over `order.lineItems` for paid patterns and add customer tag `sku-{{ lineItemsForeachitem.sku | downcase | strip }}`.
+2. In **Shopify Flow** on **Order paid**, iterate over `order.lineItems` for paid patterns and add customer tag `sku-{{ item.sku | downcase | strip }}`.
 3. On the pattern upload/override form (**Optional Appstle tag (blank = all)**):
    - Leave **blank** for free patterns.
    - Enter `sku-<sku>` (e.g., `sku-67.01`) for individual paid patterns.
@@ -64,7 +67,9 @@ Pattern_Generator/
 │   ├── models/
 │   │   └── customer_pattern.py # Customer pattern ownership/progress models
 │   └── routers/
-│       └── customer_patterns.py # Customer pattern & progress API endpoints
+│       ├── customer_patterns.py # Customer pattern & progress API endpoints
+│       ├── palettes.py          # Saved palette endpoints with handoff verification
+│       └── yarn_proxy.py        # Proxy to YarnAPI with ETag / 304 forwarding
 ├── models/
 │   ├── customer.py             # ShopifyCustomer, PatternProgress, & ProgressPhoto ORM models
 │   └── pattern.py              # Shared catalog Pattern, Supply, Section, & Row ORM models
@@ -101,8 +106,10 @@ Pattern_Generator/
 │   └── pattern_view.html       # Interactive customized pattern, collapsible photo grids, lightbox, & tracker
 ├── alembic.ini                 # Alembic migration configuration
 ├── database.py                 # Async SQLAlchemy engine & session setup
+├── handoff.py                  # Stdlib HMAC-SHA256 handoff token signing & verification
 ├── main.py                     # FastAPI routes, static mount, and server entrypoint
 ├── pyproject.toml              # Project configuration and dependencies managed by uv
 ├── README.md                   # Project documentation
 ├── requirements.txt            # Pinned Python dependencies
 └── uv.lock                     # Locked dependency graph
+```

@@ -144,6 +144,15 @@ class SectionAST(BaseModel):
     rows: list[RowAST]
 
 
+class YarnSnapshot(BaseModel):
+    brand: str
+    line: str | None = None
+    colorway: str
+    weight: str | None = None
+    skein_yards: float | None = None
+    skein_grams: float | None = None
+
+
 class ColorSpec(BaseModel):
     name: str = Field(description="Short color label used in row pills, e.g., 'Tan', 'Teal', 'Lt Green'")
     display_name: str | None = Field(default=None, description="Optional customized name")
@@ -154,6 +163,20 @@ class ColorSpec(BaseModel):
     bg_hex: str = Field(default="#e5e7eb", description="Hex background color for the pill badge")
     text_hex: str = Field(default="#111827", description="High-contrast hex text color (#111827 or #FFFFFF)")
     yarn_code: str | None = Field(default=None, description="Optional yarn brand/colorway code")
+
+    # --- New fields for YarnAPI overrides ---
+    source: Literal["yarn_api", "custom_hex"] = Field(
+        default="custom_hex",
+        description="Whether this color came from YarnAPI or a manual hex picker",
+    )
+    yarn_id: str | None = Field(
+        default=None,
+        description="Primary key / ID from YarnAPI catalog, if selected",
+    )
+    yarn_snapshot: YarnSnapshot | None = Field(
+        default=None,
+        description="Cached yarn metadata so supplies list & chart render without extra API calls",
+    )
 
 class ParsedPatternDocument(BaseModel):
     title: str
