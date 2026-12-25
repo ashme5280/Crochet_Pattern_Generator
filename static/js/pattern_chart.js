@@ -31,8 +31,14 @@
   }
 
   function getEffectiveLabel(colorKey) {
-    const lower = (colorKey || '').toLowerCase();
+    const key = normalizeColorKey(colorKey);
+    const lower = (key || '').toLowerCase();
     if (!lower) return colorKey;
+
+    if (window.PatternPalette && typeof window.PatternPalette.getEffectiveLabel === 'function') {
+      const effective = window.PatternPalette.getEffectiveLabel(key, key);
+      if (effective) return effective;
+    }
 
     if (window.PatternPalette && typeof window.PatternPalette.getSavedLabels === 'function') {
       const saved = window.PatternPalette.getSavedLabels();
@@ -57,27 +63,26 @@
     return normalizeColorKey(text);
   }
 
+  function resolveColorForKey(rawKey, fallbackBg = '#e5e7eb') {
+    const colorKey = normalizeColorKey(rawKey);
+    if (window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function') {
+      const resolved = window.PatternPalette.getResolvedColor(colorKey, fallbackBg);
+      return {
+        colorKey: normalizeColorKey(resolved.key || colorKey),
+        bg: resolved.bg || fallbackBg,
+        text: resolved.text || '#111827',
+      };
+    }
+    return { colorKey, bg: fallbackBg, text: '#111827' };
+  }
+
   function resolveCellStyle(pill) {
     const colorKey = extractColorNameFromPill(pill);
     const computedBg =
       pill.dataset.defaultBg ||
       getComputedStyle(pill).backgroundColor ||
       '#e5e7eb';
-
-    if (window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function') {
-      const resolved = window.PatternPalette.getResolvedColor(colorKey, computedBg);
-      return {
-        colorKey: resolved.key || colorKey,
-        bg: resolved.bg || computedBg,
-        text: resolved.text || '#111827',
-      };
-    }
-
-    return {
-      colorKey,
-      bg: computedBg,
-      text: '#111827',
-    };
+    return resolveColorForKey(colorKey, computedBg);
   }
 
   function getLegendBorder(hexOrRgb) {
@@ -219,16 +224,13 @@
     legendEl.innerHTML = '';
     orderedKeys.forEach(key => {
       const fallbackBg = fallbackBgByKey.get(key.toLowerCase()) || '#e5e7eb';
-      const resolved =
-        window.PatternPalette && typeof window.PatternPalette.getResolvedColor === 'function'
-          ? window.PatternPalette.getResolvedColor(key, fallbackBg)
-          : { key, bg: fallbackBg, text: '#111827' };
+      const resolved = resolveColorForKey(key, fallbackBg);
 
       const badge = document.createElement('button');
       badge.type = 'button';
       badge.className = 'color-pill chart-legend-badge';
-      badge.dataset.colorKey = resolved.key;
-      badge.textContent = getEffectiveLabel(resolved.key) || resolved.key;
+      badge.dataset.colorKey = resolved.colorKey;
+      badge.textContent = getEffectiveLabel(resolved.colorKey) || resolved.colorKey;
       badge.style.backgroundColor = resolved.bg;
       badge.style.color = resolved.text;
       badge.style.border = getLegendBorder(resolved.bg);
@@ -280,6 +282,12 @@
 
       document.addEventListener('pattern:chart-rendered', () => {
         syncLegendHighlight(getActiveFilterQuery());
+      });
+
+      document.addEventListener('pattern:palette-updated', () => {
+        if (document.getElementById('chart-preview-details')?.open && window.renderTapestryChart) {
+          window.renderTapestryChart();
+        }
       });
     }
 

@@ -259,8 +259,8 @@
 
   function refreshChartIfOpen() {
     if (document.getElementById('chart-preview-details')?.open && window.renderTapestryChart) {
-      window.renderTapestryChart();
       applyLabelsToDOM();
+      window.renderTapestryChart();
     }
   }
 
@@ -478,12 +478,19 @@
       resolvedByLower.set(colorKey.toLowerCase(), defaultBg);
     });
 
+    const normalizedSaved = new Map();
     Object.entries(savedPalette || {}).forEach(([rawKey, shades]) => {
       const colorKey = normalizeRowColorKey(rawKey);
       const lower = colorKey.toLowerCase();
       const rawBg = typeof shades === 'string' ? shades : shades?.bg;
       const bg = normalizeHex(rawBg);
-      if (colorKey && activeKeySet.has(lower) && bg) {
+      if (colorKey && bg) {
+        normalizedSaved.set(lower, bg);
+      }
+    });
+
+    normalizedSaved.forEach((bg, lower) => {
+      if (activeKeySet.has(lower)) {
         resolvedByLower.set(lower, bg);
       }
     });
@@ -559,6 +566,9 @@
     applyResolvedMapToDOM(resolvedMap);
     applyLabelsToDOM();
     syncYarnMetaAndSupplies(savedPalette);
+    document.dispatchEvent(
+      new CustomEvent('pattern:palette-updated', { detail: { resolvedMap, savedPalette } })
+    );
     refreshChartIfOpen();
   }
 
@@ -647,6 +657,10 @@
     migrateOverrides: migratePaletteOverrides,
     getSavedOverrides: () => readSavedPalette(),
     getSavedLabels: () => readSavedLabels(),
+    getEffectiveLabel: (rawKey, fallbackLabel = '') => {
+      const key = normalizeRowColorKey(rawKey);
+      return getEffectiveLabelForKey(key.toLowerCase(), fallbackLabel || key);
+    },
     importOverrides(rawOverrides, { version = 1 } = {}) {
       const migrated = migratePaletteOverrides(rawOverrides);
       const storageKey = getActivePaletteKey();
