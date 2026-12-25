@@ -34,12 +34,10 @@ def _load_settings() -> _ProxySettings:
     return _ProxySettings(HANDOFF_SECRET=secret, YARN_API_BASE_URL=base_url)
 
 
-settings = _load_settings()
-
-
 async def get_yarn_api_client() -> AsyncIterator[httpx.AsyncClient]:
+    cfg = _load_settings()
     async with httpx.AsyncClient(
-        base_url=settings.YARN_API_BASE_URL,
+        base_url=cfg.YARN_API_BASE_URL,
         timeout=10.0,
     ) as client:
         yield client
@@ -61,6 +59,7 @@ class SavedPaletteDTO(BaseModel):
     id: str | int
     name: str = "Untitled Palette"
     is_pinned: bool = False
+    is_mine: bool = False
     swatches: list[YarnSwatchDTO] = Field(default_factory=list)
 
 
@@ -89,6 +88,7 @@ def _normalize_palette_item(raw: dict[str, Any]) -> SavedPaletteDTO:
         id=raw.get("id") or raw.get("palette_id") or "",
         name=raw.get("name") or raw.get("title") or "Untitled Palette",
         is_pinned=bool(raw.get("is_pinned", raw.get("pinned", False))),
+        is_mine=bool(raw.get("is_mine", False)),
         swatches=swatches,
     )
 
@@ -116,7 +116,8 @@ async def get_saved_yarn_palettes(
     customer=Depends(get_current_customer),
     http_client: httpx.AsyncClient = Depends(get_yarn_api_client),
 ) -> Response:
-    if not settings.HANDOFF_SECRET:
+    cfg = _load_settings()
+    if not cfg.HANDOFF_SECRET:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="HANDOFF_SECRET is not configured",
@@ -124,16 +125,15 @@ async def get_saved_yarn_palettes(
 
     service_token = sign_handoff_token(
         payload={"sub": str(customer.id), "email": customer.email},
-        secret=settings.HANDOFF_SECRET,
+        secret=cfg.HANDOFF_SECRET,
         ttl_seconds=60,
         audience="yarn_api",
         scope="palettes_read",
     )
 
-    effective_scope: PaletteScope = "mine" if pinned else scope
     params: dict[str, Any] = {
         "customer_id": str(customer.id),
-        "scope": effective_scope,
+        "scope": scope,
     }
     if pinned:
         params["pinned"] = "true"
@@ -197,7 +197,9 @@ async def get_saved_yarn_palettes(
         ]
 
     body = SavedPalettesResponse(items=items).model_dump_json()
-    etag = resp.headers.get("etag") or f'W/"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
+    etag_seed = f"{scope}:{int(pinned)}:{body}"
+    computed_etag = f'W/"{hashlib.sha256(etag_seed.encode("utf-8")).hexdigest()[:16]}"'
+    etag = computed_etag if (pinned or q) else (resp.headers.get("etag") or computed_etag)
     return Response(
         content=body,
         status_code=status.HTTP_200_OK,
@@ -216,7 +218,8 @@ async def proxy_yarn_search(
     customer=Depends(get_current_customer),
     http_client: httpx.AsyncClient = Depends(get_yarn_api_client),
 ) -> Response:
-    if not settings.HANDOFF_SECRET:
+    cfg = _load_settings()
+    if not cfg.HANDOFF_SECRET:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="HANDOFF_SECRET is not configured",
@@ -224,7 +227,7 @@ async def proxy_yarn_search(
 
     service_token = sign_handoff_token(
         payload={"sub": str(customer.id), "email": customer.email},
-        secret=settings.HANDOFF_SECRET,
+        secret=cfg.HANDOFF_SECRET,
         ttl_seconds=60,
         audience="yarn_api",
         scope="yarns_read",

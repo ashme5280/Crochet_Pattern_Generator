@@ -5,9 +5,15 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.orm import selectinload
 
 from app.utils.color_delta import ciede2000
 from handoff import verify_handoff_token
+
+# Replace these with YarnAPI's real session dependency and ORM models:
+# from app.db.session import get_db
+# from app.models.palette import Palette, PalettePin
 
 router = APIRouter(prefix="/api/palettes", tags=["palettes"])
 PALETTE_CACHE_TTL_SECONDS = 120
@@ -82,6 +88,13 @@ def _cache_key(
     )
 
 
+def _try_int_or_uuid(raw: str) -> Any:
+    try:
+        return int(raw)
+    except ValueError:
+        return raw
+
+
 async def verify_handoff_auth(
     x_handoff_token: str | None = Header(default=None, alias="X-Handoff-Token"),
 ) -> dict[str, Any]:
@@ -105,7 +118,7 @@ async def verify_handoff_auth(
 
 
 def get_db():
-    raise NotImplementedError("Wire get_db to the app's database session dependency.")
+    raise NotImplementedError("Wire get_db to YarnAPI's database session dependency.")
 
 
 def get_optional_redis():
@@ -120,11 +133,34 @@ async def fetch_palettes(
     pinned_only: bool = False,
     search_query: str | None = None,
 ) -> list[Any]:
-    # Replace with your ORM/SQL query:
-    # - scope == "mine": palettes owned by customer_id (and is_pinned == True if pinned_only)
-    # - scope == "all": public/community palettes + palettes owned by customer_id,
-    #   with is_pinned reflecting customer_id's pin state (and filtered if pinned_only)
-    return []
+    customer_key = _try_int_or_uuid(customer_id)
+    owner_col = getattr(Palette, "customer_id", None) or getattr(Palette, "owner_id")
+
+    pinned_ids_subq = select(PalettePin.palette_id).where(PalettePin.customer_id == customer_key)
+    pinned_rows = await db.execute(pinned_ids_subq)
+    pinned_set = {str(row[0]) for row in pinned_rows.all()}
+
+    stmt = select(Palette).options(selectinload(Palette.swatches))
+    if scope == "mine":
+        stmt = stmt.where(owner_col == customer_key)
+    else:
+        stmt = stmt.where(or_(Palette.is_public.is_(True), owner_col == customer_key))
+
+    if pinned_only:
+        if not pinned_set:
+            return []
+        stmt = stmt.where(Palette.id.in_(pinned_ids_subq))
+
+    if search_query:
+        stmt = stmt.where(Palette.name.ilike(f"%{search_query}%"))
+
+    result = await db.execute(stmt)
+    palettes = list(result.scalars().unique().all())
+
+    for p in palettes:
+        p.is_pinned = str(p.id) in pinned_set
+
+    return palettes
 
 
 @router.get("/saved", response_model=SavedPalettesResponse)
@@ -150,8 +186,7 @@ async def list_saved_palettes(
     if target_hex and not normalized_target:
         raise HTTPException(status_code=422, detail="target_hex must be a 6-digit hex color")
 
-    effective_scope: PaletteScope = "mine" if pinned else scope
-    key = _cache_key(str(customer_id), effective_scope, pinned, q, normalized_target)
+    key = _cache_key(str(customer_id), scope, pinned, q, normalized_target)
     cached_payload: dict[str, Any] | None = None
 
     if redis is not None:
@@ -163,7 +198,7 @@ async def list_saved_palettes(
         palettes = await fetch_palettes(
             db,
             customer_id=str(customer_id),
-            scope=effective_scope,
+            scope=scope,
             pinned_only=pinned,
             search_query=q.strip() if q else None,
         )
