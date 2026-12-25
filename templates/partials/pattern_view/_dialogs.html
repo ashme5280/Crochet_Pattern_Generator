@@ -1,0 +1,103 @@
+<div id="ashme-lightbox" class="ashme-lb" hidden aria-modal="true" role="dialog">
+    <button type="button" class="ashme-lb__close" aria-label="Close">&times;</button>
+    <button type="button" class="ashme-lb__nav ashme-lb__prev" aria-label="Previous photo">&#8249;</button>
+
+    <div class="ashme-lb__stage">
+      <img id="ashme-lb-img" src="" alt="" />
+    </div>
+
+    <button type="button" class="ashme-lb__nav ashme-lb__next" aria-label="Next photo">&#8250;</button>
+
+    <div class="ashme-lb__toolbar">
+      <span id="ashme-lb-counter"></span>
+      <span id="ashme-lb-caption"></span>
+      <div class="ashme-lb__zoom">
+        <button type="button" id="ashme-lb-zoom-out" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="ashme-lb-zoom-reset">100%</button>
+        <button type="button" id="ashme-lb-zoom-in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable YarnAPI Picker Modal -->
+  <dialog id="yarn-picker-modal" style="max-width: 560px; width: 95%; border-radius: 10px; padding: 1.25rem; border: 1px solid #d1d5db;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+      <h4 style="margin: 0;">Select Yarn for <span id="picker-slot-label"></span></h4>
+      <button type="button" id="close-yarn-modal" class="toolbar-btn secondary" aria-label="Close">&times;</button>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
+      <input type="search" id="yarn-search-input" placeholder="Search brand, line, or colorway..."
+             style="flex: 1; min-width: 180px; padding: 0.45rem;" />
+      <select id="yarn-weight-filter" style="padding: 0.45rem;">
+        <option value="">All Weights</option>
+        <option value="3">3 - DK</option>
+        <option value="4">4 - Worsted</option>
+      </select>
+      <button type="button" id="find-match-btn" class="toolbar-btn secondary">
+        Closest Match
+      </button>
+    </div>
+
+    <ul id="yarn-results-list" style="list-style: none; padding: 0; margin: 0; max-height: 320px; overflow-y: auto; display: grid; gap: 0.4rem;"></ul>
+  </dialog>
+
+  {% if can_import_yarn_api %}
+    <!-- Two-Step YarnAPI Saved/Pinned Palette Import & Mapper -->
+    <dialog id="palette-import-modal" style="max-width:640px; width:95%; border-radius:12px; padding:1.25rem; border:1px solid #d1d5db;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem;">
+        <h4 id="palette-import-title" style="margin:0;">Import Palette from Yarn API</h4>
+        <button type="button" id="close-palette-import-modal" class="toolbar-btn secondary" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- Step 1: Pick a saved or pinned palette -->
+      <div id="palette-import-step-1">
+        <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
+          <input type="search" id="saved-palette-search" placeholder="Filter saved/pinned palettes..."
+                 style="flex:1; min-width:200px; padding:0.45rem;" />
+          <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.85rem;">
+            <input type="checkbox" id="pinned-palettes-only" checked />
+            Pinned only
+          </label>
+        </div>
+        <div id="saved-palettes-list" style="display:grid; gap:0.6rem; max-height:360px; overflow-y:auto;"></div>
+      </div>
+
+      <!-- Step 2: Map imported swatches onto this pattern's color slots -->
+      <div id="palette-import-step-2" hidden>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+          <div style="font-size:0.85rem; color:#4b5563;">
+            Mapping <strong id="import-selected-palette-name"></strong>
+            (<span id="import-swatch-count">0</span> colors &rarr; <span id="pattern-slot-count">0</span> slots)
+          </div>
+          <div style="display:flex; gap:0.4rem;">
+            <button type="button" class="toolbar-btn secondary" id="palette-import-back-btn">&larr; Back</button>
+            <button type="button" class="toolbar-btn secondary" id="palette-import-automatch-btn">Auto-Match Nearest</button>
+          </div>
+        </div>
+
+        <div id="palette-mapping-rows" style="display:grid; gap:0.55rem; max-height:340px; overflow-y:auto; margin-bottom:1rem;"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+          <button type="button" class="toolbar-btn secondary" id="cancel-palette-import-btn">Cancel</button>
+          <button type="button" class="toolbar-btn" id="apply-palette-mapping-btn">Apply Mapping</button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
+
+  {% if is_admin %}
+      <div id="customer-gallery-modal"
+           style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+        <div style="background:#fff; border-radius:12px; max-width:680px; width:100%; max-height:82vh; overflow:auto; padding:1.25rem; box-shadow:0 20px 40px rgba(0,0,0,0.2);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem;">
+            <h3 id="gallery-picker-title" style="margin:0;">Select Photo from Customer Gallery</h3>
+            <button type="button" class="toolbar-btn secondary" onclick="closeCustomerGalleryPicker()">Close</button>
+          </div>
+          <div id="gallery-picker-grid"
+               style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.75rem;">
+            <p class="meta">Loading customer photos...</p>
+          </div>
+        </div>
+      </div>
+    {% endif %}

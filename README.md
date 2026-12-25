@@ -13,7 +13,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
     - **Membership tags (e.g., `the-knotty-club`, `appstle_member`):** Member-exclusive patterns and features gated to active Appstle subscribers.
   - Enforces Admin-only upload, override, and media management controls.
 - **YarnAPI Saved Palette Proxy & Handoff Auth (`app/routers/yarn_proxy.py`, `app/routers/palettes.py`, `handoff.py`):**
-  - Proxies saved palette requests from `Pattern_Generator` to `YarnAPI` (`/apps/yarn/api/palettes/saved`) using short-lived HMAC-SHA256 `X-Handoff-Token` headers signed and verified via stdlib-only `handoff.py` (`sign_handoff_token` / `verify_handoff_token`).
+  - Proxies palette import requests from `Pattern_Generator` to `YarnAPI` (`/apps/yarn/api/palettes/saved`, supporting `scope=all|mine` and `pinned` filtering) using short-lived HMAC-SHA256 `X-Handoff-Token` headers signed and verified via stdlib-only `handoff.py` (`sign_handoff_token` / `verify_handoff_token`).
   - Exposes `/api/palettes/saved` routes in `app/routers/palettes.py` with handoff verification and forwards `ETag`, `Cache-Control`, and `304 Not Modified` responses cleanly.
 - **Hybrid PDF-to-AST Ingestion (`services/pdf_parser.py`):**
   - Uses **PyMuPDF** (`fitz`) to extract clean, column-ordered text while stripping repeating page headers and footers.
@@ -24,7 +24,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
   - **Right-Handed / Left-Handed Mirroring:** Reverses worked stitch sequences on flat/tapestry rows for left-handed crocheters while preserving stitch counts.
   - **Yarn Weight, Hook & Gauge Scaling:** Recalculates yardage/skein requirements and finished dimensions using Craft Yarn Council (CYC) defaults or custom user swatch measurements.
   - **Per-Pattern Color Pill Mapping:** Links yarn brands and colorway names (e.g., `ANTIQUETEAL` → `Teal`) directly to high-contrast color badges across both the supplies list and row instructions.
-- **Account-Synced Interactive Tracker & Customizer (`templates/pattern_view.html`):**
+- **Account-Synced Interactive Tracker & Customizer (`templates/pattern_view.html` + `templates/partials/pattern_view/`):**
   - Persists completed rows, per-row stitch counts, and custom yarn palette overrides directly to PostgreSQL (`PatternProgress`) per signed-in customer, with `localStorage` fallback and JSON backup export/import.
   - Includes an HTML5 canvas tapestry chart renderer, per-section jump-to-row and color/text filters, live shade contrast picker, and printer-friendly PDF export (`services/pdf_exporter.py`).
   - Provides a shared lightbox modal (`#ashme-lightbox`) with zoom controls (**+ / − / 100%**, click-to-zoom, wheel zoom) and **← / →** arrow navigation scoped per photo group (profile photo, additional pattern photos, collapsible **My Uploaded Photos**, and collapsible **Community WIP & Finished Photos for This Pattern**).
@@ -42,7 +42,7 @@ A FastAPI + PostgreSQL web application for parsing, customizing, and tracking cr
 - **Database & Migrations:** PostgreSQL, SQLAlchemy (asyncpg), Alembic
 - **Sessions & Auth:** Redis (`redis.asyncio`), Authlib (Shopify OIDC), Shopify Admin GraphQL & Webhooks
 - **PDF, Image & AI Parsing:** PyMuPDF (`fitz`), `fpdf2`, Pillow, OpenAI SDK via OpenRouter
-- **Frontend:** Jinja2 HTML templates, vanilla CSS/JS
+- **Frontend:** Jinja2 HTML templates + partials, vanilla CSS/JS
 - **Package Management:** `uv`
 
 ## Access Control & Shopify Flow Tagging
@@ -76,6 +76,7 @@ Pattern_Generator/
 ├── routers/
 │   ├── pattern_admin.py        # Admin pattern override & pattern profile/gallery media endpoints
 │   ├── progress_photos.py      # Progress photo upload, gallery nickname, & moderation routes
+│   ├── proxy_guards.py         # Direct-admin & Shopify App Proxy guards
 │   ├── shopify_app.py          # Shopify OIDC auth, Redis tag sessions, & tier/SKU access checks
 │   └── shopify_auth.py         # Shopify OIDC login/callback, Redis sessions, Admin & webhook sync
 ├── schemas/
@@ -91,19 +92,34 @@ Pattern_Generator/
 │       └── __init__.py         # Package metadata
 ├── static/
 │   ├── css/
+│   │   ├── pattern_lightbox.css # Lightbox overlay, zoom toolbar, & navigation styles
 │   │   └── pattern_view.css    # Styles for pattern customizer, palette editor, chart preview, & tracker
 │   └── js/
-│       ├── pattern_admin_edit.js # Admin modal editor for pattern overrides
-│       ├── pattern_chart.js      # Interactive HTML5 canvas tapestry chart renderer & row jump
-│       ├── pattern_filters.js    # Per-section jump-to-row, text/color filter, & hide-completed controls
-│       ├── pattern_palette.js    # Live yarn shade picker, contrast calculation, & palette persistence
-│       ├── pattern_photos.js     # Progress photo upload, visibility toggle, & deletion UI
-│       └── pattern_progress.js   # Row/stitch progress tracking, overall progress bar, & JSON export/import
+│       ├── pattern_admin_edit.js  # Admin modal editor for pattern overrides
+│       ├── pattern_admin_media.js # Admin PDF/profile/gallery upload & customer gallery picker
+│       ├── pattern_chart.js       # Interactive HTML5 canvas tapestry chart renderer & row jump
+│       ├── pattern_filters.js     # Per-section jump-to-row, text/color filter, & hide-completed controls
+│       ├── pattern_lightbox.js    # Grouped image lightbox with zoom & keyboard navigation
+│       ├── pattern_palette.js     # Live yarn shade picker, YarnAPI import/mapper, & persistence
+│       ├── pattern_photo_form.js  # Progress photo upload form & row-field state sync
+│       ├── pattern_photos.js      # Progress photo listing, visibility toggle, & deletion UI
+│       ├── pattern_progress.js    # Row/stitch progress tracking, overall progress bar, & JSON export/import
+│       └── pattern_tutorials.js   # Tutorial video selector & lazy iframe loader
 ├── templates/
+│   ├── partials/
+│   │   └── pattern_view/
+│   │       ├── _dialogs.html         # Lightbox, YarnAPI pickers, & admin gallery modal
+│   │       ├── _header.html          # Account bar, View-as switcher, & preview banner
+│   │       ├── _hero.html            # Title, profile photo, progress bar, & gauge form
+│   │       ├── _macros.html          # Color pill badge macro
+│   │       ├── _progress_photos.html # Progress photo upload & collapsible WIP/FO grids
+│   │       ├── _sections.html        # Graphgan row sections & stitch-click trackers
+│   │       ├── _supplies_palette.html # Supplies list, palette editor, admin modal, & chart preview
+│   │       └── _tutorials.html       # Video tutorials selector & player
 │   ├── admin_photo_moderation.html # Admin pending queue & upload audit UI
 │   ├── community_photos.html   # Member community photo gallery & nickname attribution settings
 │   ├── index.html              # Pattern catalog, search/sort toolbar, progress badges, & Admin PDF upload UI
-│   └── pattern_view.html       # Interactive customized pattern, collapsible photo grids, lightbox, & tracker
+│   └── pattern_view.html       # Interactive customized pattern shell assembling partials & scripts
 ├── alembic.ini                 # Alembic migration configuration
 ├── database.py                 # Async SQLAlchemy engine & session setup
 ├── handoff.py                  # Stdlib HMAC-SHA256 handoff token signing & verification
@@ -112,4 +128,3 @@ Pattern_Generator/
 ├── README.md                   # Project documentation
 ├── requirements.txt            # Pinned Python dependencies
 └── uv.lock                     # Locked dependency graph
-```

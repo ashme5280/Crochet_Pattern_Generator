@@ -1,0 +1,132 @@
+<div class="card" id="progress-photos-card" data-pattern-id="{{ pattern_id }}">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+      <div>
+        <h2 style="margin: 0;">My Progress Photos</h2>
+        <p style="margin: 0.25rem 0 0; font-size: 0.85rem; color: #6b7280;">
+          Save private WIP snapshots for yourself, or submit photos to the community gallery (reviewed before publishing).
+        </p>
+      </div>
+      <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+        <a href="/community/photos?pattern_id={{ pattern_id }}"
+           class="toolbar-btn secondary"
+           style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;">
+          View Community Gallery &rarr;
+        </a>
+        {% if is_admin %}
+          <a href="/admin/moderation/photos"
+             class="toolbar-btn secondary"
+             style="text-decoration: none; border-color: #d97706; color: #92400e;">
+            Admin Photo Queue
+          </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <form id="progress-photo-upload-form"
+          enctype="multipart/form-data"
+          style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.9rem; margin-bottom: 1rem;">
+      <div class="controls-grid" style="margin-bottom: 0.75rem;">
+        <label>
+          Choose Photo (JPEG, PNG, WebP &middot; max 8 MB)
+          <input type="file"
+                 id="progress-photo-file"
+                 name="file"
+                 accept="image/jpeg,image/png,image/webp"
+                 required />
+        </label>
+
+        <label>
+          Visibility
+          <select id="progress-photo-visibility" name="visibility">
+            <option value="private" selected>Private (Only Me)</option>
+            <option value="public">Share with Community (Admin Approved)</option>
+          </select>
+        </label>
+
+        <label>
+          Photo Type
+          <select id="progress-photo-kind" name="photo_kind" onchange="syncPhotoRowInputState()">
+            <option value="progress" selected>WIP / Progress</option>
+            <option value="finished">Finished Object (FO)</option>
+          </select>
+        </label>
+
+        <label>
+          Row # (optional)
+          <input type="number"
+                 id="progress-photo-row"
+                 name="row_number"
+                 min="1"
+                 placeholder="e.g. 42" />
+        </label>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;">
+        <label style="flex: 1; min-width: 220px;">
+          Caption / Yarn Notes (optional)
+          <input type="text"
+                 id="progress-photo-caption"
+                 name="caption"
+                 maxlength="300"
+                 placeholder="e.g. Made with Loops & Threads Impeccable on a 4.0mm hook" />
+        </label>
+
+        <button type="submit" id="progress-photo-submit-btn">
+          Upload Photo
+        </button>
+      </div>
+
+      <p id="progress-photo-privacy-hint" style="margin: 0.55rem 0 0; font-size: 0.8rem; color: #4b5563;">
+        Private photos are visible only to your account. EXIF/GPS camera metadata is automatically stripped on upload.
+      </p>
+      <div id="progress-photo-status" aria-live="polite" style="margin-top: 0.45rem; font-size: 0.85rem;"></div>
+    </form>
+
+    <details style="margin-top: 0.75rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;" open>
+      <summary class="gauge-summary" style="cursor: pointer;">
+        <span class="gauge-arrow">▶</span>
+        My Uploaded Photos
+      </summary>
+
+      <div class="photo-kind-tabs"
+           role="tablist"
+           aria-label="Filter my photos"
+           style="display:flex; gap:0.4rem; flex-wrap:wrap; margin:0.65rem 0;">
+        <button type="button" class="toolbar-btn secondary photo-kind-tab active" data-photo-kind=""
+                onclick="setMyPhotoKindFilter('')">All</button>
+        <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="progress"
+                onclick="setMyPhotoKindFilter('progress')">WIPs</button>
+        <button type="button" class="toolbar-btn secondary photo-kind-tab" data-photo-kind="finished"
+                onclick="setMyPhotoKindFilter('finished')">Finished (FO)</button>
+      </div>
+
+      <div id="my-progress-photos-grid"
+           data-lightbox-group="my-progress"
+           style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem;">
+        <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">Loading your photos...</p>
+      </div>
+    </details>
+
+    <details style="margin-top: 1rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;">
+      <summary class="gauge-summary" style="cursor: pointer;">
+        <span class="gauge-arrow">▶</span>
+        Community WIP &amp; Finished Photos for This Pattern (<span id="community-photo-count">0</span>)
+      </summary>
+      <div class="photo-kind-tabs"
+           role="tablist"
+           aria-label="Filter community photos"
+           style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-top:0.65rem;">
+        <button type="button" class="toolbar-btn secondary community-kind-tab active" data-photo-kind=""
+                onclick="setCommunityPhotoKindFilter('')">All</button>
+        <button type="button" class="toolbar-btn secondary community-kind-tab" data-photo-kind="progress"
+                onclick="setCommunityPhotoKindFilter('progress')">WIPs</button>
+        <button type="button" class="toolbar-btn secondary community-kind-tab" data-photo-kind="finished"
+                onclick="setCommunityPhotoKindFilter('finished')">Finished (FO)</button>
+      </div>
+      <div id="pattern-community-photos-grid"
+           data-lightbox-group="community"
+           style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.85rem; margin-top: 0.75rem;">
+        <p style="margin: 0; font-size: 0.85rem; color: #6b7280;">No approved community photos yet—be the first to share!</p>
+      </div>
+    </details>
+  </div>

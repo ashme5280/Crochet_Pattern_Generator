@@ -1,15 +1,17 @@
 import hashlib
 import json
-from typing import Any
+import os
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
-from handoff import verify_handoff_token
 from app.utils.color_delta import ciede2000
+from handoff import verify_handoff_token
 
 router = APIRouter(prefix="/api/palettes", tags=["palettes"])
 PALETTE_CACHE_TTL_SECONDS = 120
+PaletteScope = Literal["mine", "all"]
 
 
 class YarnSwatchDTO(BaseModel):
@@ -29,6 +31,7 @@ class SavedPaletteDTO(BaseModel):
     id: str | int
     name: str = "Untitled Palette"
     is_pinned: bool = False
+    is_mine: bool = False
     swatches: list[YarnSwatchDTO] = Field(default_factory=list)
 
 
@@ -67,13 +70,14 @@ def _etag_matches(if_none_match: str | None, etag: str) -> bool:
 
 def _cache_key(
     customer_id: str,
+    scope: PaletteScope,
     pinned: bool,
     q: str | None,
     target_hex: str | None,
 ) -> str:
     normalized_q = (q or "").strip().lower()
     return (
-        f"yarn_api:saved_palettes:{customer_id}:"
+        f"yarn_api:palettes:{customer_id}:scope={scope}:"
         f"pinned={int(pinned)}:q={normalized_q}:hex={target_hex or ''}"
     )
 
@@ -83,9 +87,6 @@ async def verify_handoff_auth(
 ) -> dict[str, Any]:
     if not x_handoff_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing handoff token")
-    # Replace with your app's settings.HANDOFF_SECRET lookup if needed.
-    import os
-
     secret = os.environ.get("HANDOFF_SECRET") or os.environ.get("PALETTE_HANDOFF_SECRET") or ""
     if not secret:
         raise HTTPException(
@@ -104,19 +105,25 @@ async def verify_handoff_auth(
 
 
 def get_db():
-    raise NotImplementedError("Wire get_db to Pattern_Generator's database session dependency.")
+    raise NotImplementedError("Wire get_db to the app's database session dependency.")
 
 
 def get_optional_redis():
     return None
 
 
-async def fetch_customer_palettes(
+async def fetch_palettes(
     db: Any,
     customer_id: str,
+    *,
+    scope: PaletteScope = "all",
     pinned_only: bool = False,
     search_query: str | None = None,
 ) -> list[Any]:
+    # Replace with your ORM/SQL query:
+    # - scope == "mine": palettes owned by customer_id (and is_pinned == True if pinned_only)
+    # - scope == "all": public/community palettes + palettes owned by customer_id,
+    #   with is_pinned reflecting customer_id's pin state (and filtered if pinned_only)
     return []
 
 
@@ -124,6 +131,7 @@ async def fetch_customer_palettes(
 async def list_saved_palettes(
     response: Response,
     customer_id: str = Query(..., min_length=1),
+    scope: PaletteScope = Query(default="all"),
     pinned: bool = Query(default=False),
     q: str | None = Query(default=None, max_length=120),
     target_hex: str | None = Query(
@@ -142,7 +150,8 @@ async def list_saved_palettes(
     if target_hex and not normalized_target:
         raise HTTPException(status_code=422, detail="target_hex must be a 6-digit hex color")
 
-    key = _cache_key(str(customer_id), pinned, q, normalized_target)
+    effective_scope: PaletteScope = "mine" if pinned else scope
+    key = _cache_key(str(customer_id), effective_scope, pinned, q, normalized_target)
     cached_payload: dict[str, Any] | None = None
 
     if redis is not None:
@@ -151,9 +160,10 @@ async def list_saved_palettes(
             cached_payload = json.loads(raw_cached)
 
     if cached_payload is None:
-        palettes = await fetch_customer_palettes(
+        palettes = await fetch_palettes(
             db,
             customer_id=str(customer_id),
+            scope=effective_scope,
             pinned_only=pinned,
             search_query=q.strip() if q else None,
         )
@@ -188,11 +198,13 @@ async def list_saved_palettes(
                     key=lambda sw: sw.delta_e_2000 if sw.delta_e_2000 is not None else 999.0
                 )
 
+            owner_id = getattr(p, "customer_id", None) or getattr(p, "owner_id", None)
             items.append(
                 SavedPaletteDTO(
                     id=getattr(p, "id", ""),
                     name=getattr(p, "name", None) or "Untitled Palette",
                     is_pinned=bool(getattr(p, "is_pinned", False)),
+                    is_mine=str(owner_id) == str(customer_id) if owner_id is not None else False,
                     swatches=swatches,
                 )
             )

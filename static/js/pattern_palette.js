@@ -5,6 +5,9 @@
   const fallbackPaletteStorageKey = customerId
     ? `pattern_palette:${customerId}:${patternId}`
     : `pattern_palette:${patternId}`;
+  const labelStorageKey = customerId
+    ? `ashme_custom_labels:${customerId}:${patternId}`
+    : `ashme_custom_labels:${patternId}`;
 
   const originalSupplyTextByKey = new Map();
   const originalMetaTextByKey = new Map();
@@ -111,6 +114,84 @@
     return keys;
   }
 
+  function canUseYarnApiImport() {
+    if (appEl.dataset.canImportYarnApi === 'true') return true;
+    const viewAs = (appEl.dataset.viewAs || '').toLowerCase();
+    return viewAs === 'admin' || viewAs === 'member';
+  }
+
+  function readSavedLabels() {
+    try {
+      const raw = safeGetItem(labelStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object') return {};
+      const normalized = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        const key = normalizeRowColorKey(k).toLowerCase() || String(k || '').trim().toLowerCase();
+        const label = String(v ?? '').trim().slice(0, 32);
+        if (key && label) normalized[key] = label;
+      }
+      return normalized;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeSavedLabels(map) {
+    safeSetItem(labelStorageKey, JSON.stringify(map));
+  }
+
+  function formatPillLabel(pill, label) {
+    const count = (pill.dataset.pillCount || '').trim();
+    const stitch = (pill.dataset.pillStitch || '').trim();
+    if (pill.dataset.pillCount !== undefined) {
+      const prefix = count ? `${count}${label ? ' ' : ''}` : '';
+      const suffix = stitch ? ` (${stitch})` : '';
+      return `${prefix}${label}${suffix}`;
+    }
+    return label;
+  }
+
+  function getEffectiveLabelForKey(key, fallbackLabel) {
+    const savedLabels = readSavedLabels();
+    const lower = (key || '').toLowerCase();
+    return savedLabels[lower] || fallbackLabel || key;
+  }
+
+  function applyLabelsToDOM() {
+    const savedLabels = readSavedLabels();
+
+    document.querySelectorAll('.palette-label-input').forEach(inputEl => {
+      const key = normalizeRowColorKey(inputEl.dataset.colorKey).toLowerCase() || (inputEl.dataset.colorKey || '').toLowerCase();
+      const baseLabel = inputEl.dataset.defaultLabel || key;
+      const effective = savedLabels[key] || baseLabel;
+      if (inputEl.value !== effective) {
+        inputEl.value = effective;
+      }
+    });
+
+    document.querySelectorAll('.color-pill[data-color-key]').forEach(pill => {
+      const key = normalizeRowColorKey(pill.dataset.colorKey).toLowerCase() || (pill.dataset.colorKey || '').toLowerCase();
+      const baseLabel = pill.dataset.baseLabel || pill.textContent.trim();
+      const effective = savedLabels[key] || baseLabel;
+
+      if (pill.closest('#palette-editor-details .palette-item')) {
+        pill.textContent = effective;
+      } else {
+        pill.textContent = formatPillLabel(pill, effective);
+      }
+    });
+
+    document.querySelectorAll('[data-action="pick-yarn"]').forEach(btn => {
+      const key = normalizeRowColorKey(btn.dataset.colorKey).toLowerCase() || (btn.dataset.colorKey || '').toLowerCase();
+      const inputEl = Array.from(document.querySelectorAll('.palette-label-input')).find(
+        el => (normalizeRowColorKey(el.dataset.colorKey).toLowerCase() || (el.dataset.colorKey || '').toLowerCase()) === key
+      );
+      const baseLabel = inputEl?.dataset?.defaultLabel || btn.dataset.colorLabel || key;
+      btn.dataset.colorLabel = savedLabels[key] || baseLabel;
+    });
+  }
+
   function parseRgbFromColor(colorStr) {
     if (!colorStr) return null;
     const cleanHex = String(colorStr).trim().replace('#', '');
@@ -171,6 +252,7 @@
   function refreshChartIfOpen() {
     if (document.getElementById('chart-preview-details')?.open && window.renderTapestryChart) {
       window.renderTapestryChart();
+      applyLabelsToDOM();
     }
   }
 
@@ -326,6 +408,7 @@
     document.querySelectorAll('#palette-editor-details .palette-item').forEach(itemEl => {
       const picker = itemEl.querySelector('.palette-color-input');
       const pill = itemEl.querySelector('.color-pill');
+      const labelInput = itemEl.querySelector('.palette-label-input');
       const rawKey = picker?.dataset.colorKey || pill?.dataset.colorKey || pill?.textContent || '';
       const normalized = normalizeRowColorKey(rawKey);
       const lower = normalized.toLowerCase();
@@ -336,6 +419,7 @@
       if (!isRowColor || isDuplicate) {
         itemEl.style.display = 'none';
         if (picker) picker.disabled = true;
+        if (labelInput) labelInput.disabled = true;
         return;
       }
 
@@ -349,14 +433,22 @@
           picker.dataset.defaultBg || picker.value
         );
       }
+      if (labelInput) {
+        labelInput.disabled = false;
+        labelInput.dataset.colorKey = normalized;
+        const baseLabel = labelInput.dataset.defaultLabel || pill?.dataset?.baseLabel || pill?.textContent?.trim() || normalized;
+        labelInput.dataset.defaultLabel = baseLabel;
+      }
       if (pill) {
         pill.dataset.colorKey = normalized;
-        pill.textContent = normalized;
+        const baseLabel = pill.dataset.baseLabel || pill.textContent.trim() || normalized;
+        pill.dataset.baseLabel = baseLabel;
+        pill.textContent = getEffectiveLabelForKey(lower, baseLabel);
       }
       const changeBtn = itemEl.querySelector('[data-action="pick-yarn"]');
       if (changeBtn) {
         changeBtn.dataset.colorKey = normalized;
-        changeBtn.dataset.colorLabel = normalized;
+        changeBtn.dataset.colorLabel = getEffectiveLabelForKey(lower, normalized);
       }
       const metaEl = itemEl.querySelector('[data-yarn-meta-for]');
       if (metaEl) {
@@ -452,9 +544,45 @@
     const savedPalette = readSavedPalette();
     const resolvedMap = buildResolvedPaletteMap(savedPalette);
     applyResolvedMapToDOM(resolvedMap);
+    applyLabelsToDOM();
     syncYarnMetaAndSupplies(savedPalette);
     refreshChartIfOpen();
   }
+
+  window.updateMyColorLabel = function (rawColorKey, newLabel) {
+    const lower = normalizeRowColorKey(rawColorKey).toLowerCase() || String(rawColorKey || '').trim().toLowerCase();
+    if (!lower) return;
+
+    const saved = readSavedLabels();
+    const trimmed = String(newLabel ?? '').trim().slice(0, 32);
+    if (trimmed) {
+      saved[lower] = trimmed;
+    } else {
+      delete saved[lower];
+    }
+    writeSavedLabels(saved);
+    applyLabelsToDOM();
+    refreshChartIfOpen();
+  };
+
+  window.resetMyColorLabel = function (rawColorKey) {
+    const lower = normalizeRowColorKey(rawColorKey).toLowerCase() || String(rawColorKey || '').trim().toLowerCase();
+    if (!lower) return;
+
+    const saved = readSavedLabels();
+    delete saved[lower];
+    writeSavedLabels(saved);
+    applyLabelsToDOM();
+    refreshChartIfOpen();
+  };
+
+  window.resetMyPaletteLabels = function () {
+    safeRemoveItem(labelStorageKey);
+    applyLabelsToDOM();
+    refreshChartIfOpen();
+  };
+
+  window.applySavedColorLabelsToDom = applyLabelsToDOM;
 
   window.updateColorShade = function (rawColorKey, newBgHex) {
     const colorKey = normalizeRowColorKey(rawColorKey);
@@ -486,6 +614,7 @@
     safeRemoveItem(storageKey);
     const defaultsMap = buildResolvedPaletteMap({});
     applyResolvedMapToDOM(defaultsMap);
+    applyLabelsToDOM();
     syncYarnMetaAndSupplies({});
     refreshChartIfOpen();
 
@@ -500,8 +629,10 @@
     getContrastTextHex,
     getSwatchBorder,
     applySavedPaletteToDOM,
+    applySavedColorLabelsToDom: applyLabelsToDOM,
     migrateOverrides: migratePaletteOverrides,
     getSavedOverrides: () => readSavedPalette(),
+    getSavedLabels: () => readSavedLabels(),
     importOverrides(rawOverrides, { version = 1 } = {}) {
       const migrated = migratePaletteOverrides(rawOverrides);
       const storageKey = getActivePaletteKey();
@@ -577,7 +708,7 @@
     if (!modal) return;
 
     activeYarnSlotKey = normalizedKey;
-    if (labelEl) labelEl.textContent = slotLabel || normalizedKey;
+    if (labelEl) labelEl.textContent = getEffectiveLabelForKey(normalizedKey.toLowerCase(), slotLabel || normalizedKey);
     if (searchInput) searchInput.value = '';
     if (resultsList) resultsList.innerHTML = '';
 
@@ -702,6 +833,7 @@
   const YARN_PALETTES_ENDPOINT = '/apps/yarn/api/palettes/saved';
   let loadedSavedPalettes = [];
   let activeImportPalette = null;
+  let paletteSearchTimer = null;
 
   function hexToRgbTuple(hex) {
     const rgb = parseRgbFromColor(hex);
@@ -728,10 +860,11 @@
       seen.add(lower);
 
       const resolved = window.PatternPalette.getResolvedColor(key, picker?.value || '#e5e7eb');
+      const baseLabel = pill?.dataset?.baseLabel || pill?.textContent?.trim() || key;
       slots.push({
         key,
         lower,
-        label: pill?.textContent?.trim() || key,
+        label: getEffectiveLabelForKey(lower, baseLabel),
         currentHex: resolved.bg,
       });
     });
@@ -753,6 +886,7 @@
   }
 
   function openPaletteImportModal() {
+    if (!canUseYarnApiImport()) return;
     const modal = document.getElementById('palette-import-modal');
     if (!modal) return;
     activeImportPalette = null;
@@ -763,20 +897,30 @@
   window.openPaletteImportModal = openPaletteImportModal;
 
   async function fetchSavedYarnPalettes() {
+    if (!canUseYarnApiImport()) return;
     const listEl = document.getElementById('saved-palettes-list');
     const query = (document.getElementById('saved-palette-search')?.value || '').trim().toLowerCase();
     const pinnedOnly = Boolean(document.getElementById('pinned-palettes-only')?.checked);
     if (!listEl) return;
 
-    listEl.innerHTML = '<p style="color:#64748b; font-size:0.85rem; margin:0;">Loading your palettes...</p>';
+    const scope = pinnedOnly ? 'mine' : 'all';
+    listEl.innerHTML = `<p style="color:#64748b; font-size:0.85rem; margin:0;">${
+      pinnedOnly ? 'Loading your pinned palettes...' : 'Loading palettes...'
+    }</p>`;
 
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ scope });
       if (pinnedOnly) params.set('pinned', 'true');
+      if (query) params.set('q', query);
+
       const res = await fetch(`${YARN_PALETTES_ENDPOINT}?${params.toString()}`, {
         credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
+      }
       const data = await res.json();
       loadedSavedPalettes = Array.isArray(data) ? data : (data.items || data.palettes || []);
 
@@ -788,7 +932,10 @@
       });
 
       if (!filtered.length) {
-        listEl.innerHTML = '<p style="color:#64748b; font-size:0.85rem; margin:0;">No saved or pinned palettes matched.</p>';
+        const emptyMsg = pinnedOnly
+          ? 'No pinned palettes found. Uncheck "Pinned only" to browse all palettes.'
+          : 'No palettes matched your search.';
+        listEl.innerHTML = `<p style="color:#64748b; font-size:0.85rem; margin:0;">${emptyMsg}</p>`;
         return;
       }
 
@@ -808,10 +955,14 @@
           })
           .join('');
 
+        const metaBits = [`${swatches.length} colors`];
+        if (palette.is_pinned) metaBits.push('Pinned');
+        if (palette.is_mine && !palette.is_pinned) metaBits.push('Mine');
+
         card.innerHTML = `
           <div>
             <strong style="font-size:0.9rem;">${escapeHtml(palette.name || 'Untitled Palette')}</strong>
-            <div style="font-size:0.78rem; color:#64748b;">${swatches.length} colors${palette.is_pinned ? ' · Pinned' : ''}</div>
+            <div style="font-size:0.78rem; color:#64748b;">${metaBits.join(' · ')}</div>
           </div>
           <div style="display:flex; gap:0.25rem; flex-wrap:wrap; justify-content:flex-end;">${swatchStrip}</div>
         `;
@@ -819,7 +970,8 @@
         listEl.appendChild(card);
       });
     } catch (err) {
-      listEl.innerHTML = '<p style="color:#b91c1c; font-size:0.85rem; margin:0;">Could not load saved palettes from Yarn API.</p>';
+      const detail = err?.message ? ` (${escapeHtml(err.message)})` : '';
+      listEl.innerHTML = `<p style="color:#b91c1c; font-size:0.85rem; margin:0;">Could not load palettes from Yarn API${detail}.</p>`;
       console.error('Failed to fetch YarnAPI palettes:', err);
     }
   }
@@ -1017,8 +1169,16 @@
     document.getElementById('palette-import-back-btn')?.addEventListener('click', () => showImportStep(1));
     document.getElementById('palette-import-automatch-btn')?.addEventListener('click', autoMatchNearestSwatches);
     document.getElementById('apply-palette-mapping-btn')?.addEventListener('click', applyImportedPaletteMapping);
-    document.getElementById('saved-palette-search')?.addEventListener('input', fetchSavedYarnPalettes);
-    document.getElementById('pinned-palettes-only')?.addEventListener('change', fetchSavedYarnPalettes);
+    document.getElementById('saved-palette-search')?.addEventListener('input', () => {
+      clearTimeout(paletteSearchTimer);
+      paletteSearchTimer = setTimeout(fetchSavedYarnPalettes, 200);
+    });
+    document.getElementById('pinned-palettes-only')?.addEventListener('change', () => {
+      activeImportPalette = null;
+      fetchSavedYarnPalettes();
+    });
+
+    applySavedPaletteToDOM();
   });
 
   applySavedPaletteToDOM();

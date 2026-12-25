@@ -1,0 +1,32 @@
+{% set tutorials = visible_tutorials if (visible_tutorials is defined) else (pattern_tutorials if (pattern_tutorials is defined) else []) %}
+  {% if tutorials %}
+    <details class="gauge-details video-tutorials-details" id="video-tutorials-details" open>
+      <summary class="gauge-summary">
+        <span class="gauge-arrow">▶</span>
+        Video Tutorials ({{ tutorials|length }})
+      </summary>
+      <div class="gauge-box">
+        <div style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:0.75rem;">
+          <label style="flex:1; min-width:220px; margin:0;">
+            Select Tutorial
+            <select id="tutorial-video-select">
+              {% for vid in tutorials %}
+                <option value="{{ vid.youtube_id }}" data-start="{{ vid.start_sec or 0 }}">
+                  {{ vid.title or ("Tutorial " ~ loop.index) }}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="button" class="toolbar-btn" onclick="loadSelectedTutorialVideo()">
+            Play Video
+          </button>
+        </div>
+
+        <div id="tutorial-player-wrap" style="border:1px solid #e5e7eb; border-radius:10px; overflow:hidden; background:#0f172a;">
+          <div id="tutorial-player-placeholder" style="padding:1.25rem; color:#e2e8f0; font-size:0.9rem;">
+            Choose a tutorial above and click <strong>Play Video</strong> to load the player.
+          </div>
+        </div>
+      </div>
+    </details>
+  {% endif %}

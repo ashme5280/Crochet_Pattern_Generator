@@ -1,0 +1,91 @@
+[data-lightbox-group] img {
+  cursor: zoom-in;
+}
+
+.ashme-lb[hidden] {
+  display: none;
+}
+
+.ashme-lb {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ashme-lb__stage {
+  max-width: 90vw;
+  max-height: 82vh;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ashme-lb__stage img {
+  max-width: 88vw;
+  max-height: 80vh;
+  object-fit: contain;
+  transition: transform 0.15s ease;
+  transform-origin: center center;
+  cursor: zoom-in;
+}
+
+.ashme-lb__close,
+.ashme-lb__nav {
+  position: fixed;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  width: 44px;
+  height: 44px;
+  font-size: 28px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.ashme-lb__close {
+  top: 16px;
+  right: 16px;
+}
+
+.ashme-lb__prev {
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ashme-lb__next {
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ashme-lb__toolbar {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.8);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 999px;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.ashme-lb__zoom button {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+}

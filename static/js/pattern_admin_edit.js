@@ -74,6 +74,7 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <input type="text"
                    class="js-color-label-input"
+                   maxlength="32"
                    data-orig-name="${escapeAttr(origName)}"
                    value="${escapeAttr(currentLabel)}"
                    placeholder="Display label for ${escapeAttr(origName)}"
@@ -295,9 +296,20 @@ document.addEventListener("DOMContentLoaded", () => {
     inputs.forEach((input) => {
       const origName = input.dataset.origName;
       if (!origName) return;
-      map[origName] = input.value.trim();
+      map[origName] = input.value.trim().slice(0, 32);
     });
     return map;
+  }
+
+  function formatPillLabel(pill, nextLabel) {
+    const count = (pill.dataset.pillCount || "").trim();
+    const stitch = (pill.dataset.pillStitch || "").trim();
+    if (pill.dataset.pillCount !== undefined) {
+      const prefix = count ? `${count}${nextLabel ? " " : ""}` : "";
+      const suffix = stitch ? ` (${stitch})` : "";
+      return `${prefix}${nextLabel}${suffix}`;
+    }
+    return nextLabel;
   }
 
   function applyLiveDomUpdates(data) {
@@ -323,12 +335,26 @@ document.addEventListener("DOMContentLoaded", () => {
       data.colors.forEach((c) => {
         if (!c.name) return;
         const nextLabel = c.label || c.name;
+        const key = c.name.toLowerCase();
+
         document
           .querySelectorAll(`[data-color-pill="${CSS.escape(c.name)}"]`)
           .forEach((pill) => {
-            pill.textContent = nextLabel;
+            pill.dataset.baseLabel = nextLabel;
+            pill.textContent = formatPillLabel(pill, nextLabel);
           });
+
+        const labelInput = document.querySelector(
+          `.palette-label-input[data-color-key="${CSS.escape(key)}"]`
+        );
+        if (labelInput) {
+          labelInput.dataset.defaultLabel = nextLabel;
+        }
       });
+
+      if (typeof window.applySavedColorLabelsToDom === "function") {
+        window.applySavedColorLabelsToDom();
+      }
     }
 
     if (Array.isArray(data.supplies)) {

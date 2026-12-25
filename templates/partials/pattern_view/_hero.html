@@ -1,0 +1,179 @@
+<div class="card">
+    <span class="badge">{{ pattern.scaling_summary }}</span>
+
+    <!-- Pattern Title + Profile Photo on the Right -->
+    <div class="pattern-header-row" style="display:flex; justify-content:space-between; align-items:flex-start; gap:1.25rem; flex-wrap:wrap; margin:0.65rem 0 1rem;">
+      <div style="flex:1; min-width:240px;">
+        <h1 id="pattern-title-display" data-pattern-title style="margin:0 0 0.35rem 0;">{{ effective_title or pattern.title }}</h1>
+        {% set shown_designer = effective_designer if effective_designer is defined else pattern.designer %}
+        {% if shown_designer %}
+          <p style="margin:0;" class="meta">by <strong data-pattern-designer>{{ shown_designer }}</strong></p>
+        {% endif %}
+      </div>
+
+      <div class="pattern-profile-box" data-lightbox-group="profile" style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
+        {% if profile_photo_url %}
+          <img id="pattern-profile-img"
+               src="{{ profile_photo_url }}"
+               alt="{{ effective_title or pattern.title }} profile photo"
+               style="width:112px; height:112px; object-fit:cover; border-radius:10px; border:1px solid #e5e7eb;" />
+        {% else %}
+          <div id="pattern-profile-placeholder"
+               style="width:112px; height:112px; border-radius:10px; border:1px dashed #cbd5e1; background:#f8fafc; display:flex; align-items:center; justify-content:center; font-size:0.78rem; color:#64748b; text-align:center; padding:0.4rem;">
+            No profile photo
+          </div>
+        {% endif %}
+
+        {% if is_admin %}
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
+            <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
+              Upload Profile
+              <input type="file"
+                     id="profile-photo-file"
+                     accept="image/*"
+                     style="display:none;"
+                     onchange="uploadPatternMedia('profile')" />
+            </label>
+            <button type="button"
+                    class="toolbar-btn secondary"
+                    onclick="openCustomerGalleryPicker('profile')">
+              Pick from Gallery
+            </button>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="project-progress-wrap" id="project-progress-wrap">
+      <div class="project-progress-header">
+        <span class="project-progress-title">Overall Progress: <span id="overall-pct">0%</span></span>
+        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem;">
+          <span class="project-progress-stats">
+            <span id="overall-rows-done">0</span> / <span id="overall-rows-total">0</span> rows
+            &middot;
+            <span id="overall-sts-done">0</span> / <span id="overall-sts-total">0</span> stitches
+          </span>
+          <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                  onclick="exportPatternProgress()">
+            Export JSON
+          </button>
+          <button type="button" class="toolbar-btn secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;"
+                  onclick="document.getElementById('import-progress-file').click()">
+            Import JSON
+          </button>
+          <input type="file" id="import-progress-file" accept=".json,application/json"
+                 style="display: none;" onchange="importPatternProgress(event)" />
+          <button type="button" id="reset-all-progress-btn" class="reset-all-btn"
+                  style="display: none;"
+                  onclick="resetAllProgress()">
+            Reset All Progress
+          </button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="overall-progress-fill"></div>
+      </div>
+    </div>
+
+    <form method="get" action="/patterns/{{ pattern_id }}" style="margin-top: 1.25rem;">
+      <div class="controls-grid">
+        <label>
+          Terminology
+          <select name="terminology">
+            <option value="US" {% if config.terminology.value == "US" %}selected{% endif %}>US Terms</option>
+            <option value="UK" {% if config.terminology.value == "UK" %}selected{% endif %}>UK Terms</option>
+          </select>
+        </label>
+
+        <label>
+          Right or Left Handed?
+          <select name="handedness">
+            <option value="right" {% if config.handedness == "right" %}selected{% endif %}>Right-Handed</option>
+            <option value="left" {% if config.handedness == "left" %}selected{% endif %}>Left-Handed</option>
+          </select>
+        </label>
+
+        <label>
+          Target Yarn Weight
+          <select name="target_yarn_weight">
+            <option value="">Keep Original</option>
+            {% for w in ["Lace", "Fingering", "Sport", "DK", "Worsted", "Bulky", "Super Bulky"] %}
+              <option value="{{ w }}" {% if config.target_yarn_weight == w %}selected{% endif %}>{{ w }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Target Hook (mm)
+          <input type="number" step="0.25" min="0.25" max="35" name="target_hook_mm" placeholder="e.g. 4.0"
+                 value="{{ config.target_hook_mm if (config.target_hook_mm is not none and config.target_hook_mm >= 0.25) else '' }}" />
+        </label>
+      </div>
+
+      {% set has_custom_gauge = (config.user_gauge_sts is not none) or (config.user_gauge_rows is not none) %}
+      <details class="gauge-details" {% if has_custom_gauge %}open{% endif %}>
+        <summary class="gauge-summary">
+          <span class="gauge-arrow">▶</span>
+          {{ "Custom Swatch Gauge (Active)" if has_custom_gauge else "+ Add custom swatch gauge (optional)" }}
+        </summary>
+        <div class="gauge-box">
+          <p class="gauge-hint">
+            Measure a test swatch with your chosen yarn and hook to calculate exact finished dimensions and yardage. Leave blank to use standard Craft Yarn Council averages.
+          </p>
+          <div class="controls-grid">
+            <label>
+              Your Swatch # of Stitches
+              <input type="number" step="0.5" min="1" name="user_gauge_sts" placeholder="Leave blank for default"
+                     value="{{ config.user_gauge_sts if config.user_gauge_sts is not none else '' }}" />
+            </label>
+
+            <label>
+              Your Swatch # of Rows
+              <input type="number" step="0.5" min="1" name="user_gauge_rows" placeholder="Leave blank for default"
+                     value="{{ config.user_gauge_rows if config.user_gauge_rows is not none else '' }}" />
+            </label>
+
+            <label>
+              Swatch Size (inches)
+              <input type="number" step="0.5" min="1" name="user_swatch_size_inches"
+                     value="{{ config.user_swatch_size_inches }}" />
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <div class="btn-row">
+        <button type="submit">Update Pattern</button>
+        <button type="submit" formaction="/patterns/{{ pattern_id }}/pdf"
+                style="background: #059669;">
+          Download Printable PDF
+        </button>
+        {% if has_original_pdf %}
+          <a href="/patterns/{{ pattern_id }}/original-pdf"
+             class="toolbar-btn secondary"
+             style="text-decoration: none;">
+            Download Original PDF
+          </a>
+        {% endif %}
+        <a href="/patterns/{{ pattern_id }}" style="font-size: 0.9rem; color: #6b7280;">Reset to Original</a>
+      </div>
+    </form>
+
+    {% if is_admin %}
+      <form id="upload-original-pdf-form"
+            action="/api/admin/patterns/{{ pattern_id }}/original-pdf"
+            method="post"
+            enctype="multipart/form-data"
+            style="display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem;">
+        <label class="toolbar-btn secondary" style="cursor: pointer; margin: 0;">
+          <span class="upload-pdf-label">Upload Original PDF</span>
+          <input type="file"
+                 name="file"
+                 accept=".pdf,application/pdf"
+                 style="display: none;"
+                 onchange="uploadOriginalPatternPdf(this)" />
+        </label>
+        <span id="upload-original-pdf-status" style="font-size: 0.85rem; color: #4b5563;"></span>
+      </form>
+    {% endif %}
+  </div>

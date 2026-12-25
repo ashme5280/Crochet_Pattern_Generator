@@ -251,3 +251,40 @@ button:hover { opacity: 0.94; }
   min-height: 1.2em;
   margin-top: 0.45rem;
 }
+#video-tutorials-details {
+  margin-top: 0;
+  margin-bottom: 1.5rem; /* Matches .card spacing before My Progress Photos */
+  padding: 0.95rem 1.25rem;
+  border-top: 1px solid #cbd5e1;
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+  border-left: 4px solid #2563eb;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+#video-tutorials-details > summary.gauge-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+
+#video-tutorials-details .gauge-box {
+  margin-top: 0.85rem;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+#video-tutorials-details #tutorial-video-select {
+  width: 100%;
+  border-color: #94a3b8;
+}
+
+#video-tutorials-details .toolbar-btn {
+  padding: 0.55rem 1.05rem;
+  white-space: nowrap;
+}

@@ -2,7 +2,7 @@ import hashlib
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
@@ -12,6 +12,7 @@ from handoff import sign_handoff_token
 from routers.shopify_auth import get_current_customer
 
 router = APIRouter(prefix="/apps/yarn/api", tags=["yarn-proxy"])
+PaletteScope = Literal["all", "mine"]
 
 
 @dataclass(frozen=True)
@@ -92,9 +93,23 @@ def _normalize_palette_item(raw: dict[str, Any]) -> SavedPaletteDTO:
     )
 
 
+def _extract_upstream_detail(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("detail"):
+            return str(data["detail"])
+    except ValueError:
+        pass
+    text = (resp.text or "").strip()
+    if text.startswith("<"):
+        return f"Upstream YarnAPI error ({resp.status_code})"
+    return text or "Upstream error"
+
+
 @router.get("/palettes/saved")
 async def get_saved_yarn_palettes(
     request: Request,
+    scope: PaletteScope = Query(default="all"),
     pinned: bool = Query(default=False),
     q: str | None = Query(default=None, max_length=120),
     if_none_match: str | None = Header(default=None, alias="If-None-Match"),
@@ -115,7 +130,11 @@ async def get_saved_yarn_palettes(
         scope="palettes_read",
     )
 
-    params: dict[str, Any] = {"customer_id": str(customer.id)}
+    effective_scope: PaletteScope = "mine" if pinned else scope
+    params: dict[str, Any] = {
+        "customer_id": str(customer.id),
+        "scope": effective_scope,
+    }
     if pinned:
         params["pinned"] = "true"
     if q:
@@ -140,7 +159,9 @@ async def get_saved_yarn_palettes(
         ) from exc
 
     if resp.status_code == status.HTTP_304_NOT_MODIFIED:
-        out_headers: dict[str, str] = {}
+        out_headers: dict[str, str] = {
+            "Vary": "X-Handoff-Token, Accept-Encoding",
+        }
         if etag := resp.headers.get("etag"):
             out_headers["ETag"] = etag
         if cc := resp.headers.get("cache-control"):
@@ -148,10 +169,17 @@ async def get_saved_yarn_palettes(
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=out_headers)
 
     if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text or "Upstream error")
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=_extract_upstream_detail(resp),
+        )
 
     payload = resp.json()
-    raw_items = payload if isinstance(payload, list) else (payload.get("items") or payload.get("palettes") or [])
+    raw_items = (
+        payload
+        if isinstance(payload, list)
+        else (payload.get("items") or payload.get("palettes") or [])
+    )
     items = [_normalize_palette_item(item) for item in raw_items if isinstance(item, dict)]
 
     if pinned:
@@ -177,6 +205,7 @@ async def get_saved_yarn_palettes(
         headers={
             "ETag": etag,
             "Cache-Control": resp.headers.get("cache-control", "private, max-age=0, must-revalidate"),
+            "Vary": "X-Handoff-Token, Accept-Encoding",
         },
     )
 

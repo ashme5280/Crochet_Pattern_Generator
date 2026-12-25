@@ -1,0 +1,20 @@
+{% macro render_badge(tok, end_sts, color_map, default_stitch) %}
+  {% set c = color_map.get((tok.color or '').lower()) %}
+  {% set color_key = (c.name if c else (tok.color or '')).lower() %}
+  {% set current_st = ((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value %}
+  {% set is_default = default_stitch and (current_st.lower() == default_stitch.lower()) %}
+  {% set badge_color_text = (c.label if (c and c.label) else tok.color) %}
+  {% set count_val = tok.count if tok.count is not none else '' %}
+  <span class="color-pill"
+        data-color-key="{{ color_key }}"
+        data-color-pill="{{ c.name if c else (tok.color or '') }}"
+        data-base-label="{{ badge_color_text }}"
+        data-pill-count="{{ count_val }}"
+        data-pill-stitch="{{ '' if is_default else current_st }}"
+        data-end-sts="{{ end_sts }}"
+        title="Click to mark up to stitch {{ end_sts }} complete"
+        onclick="setRowStitchProgress(this, event)"
+        style="background-color: {{ c.bg_hex if c else '#e5e7eb' }}; color: {{ c.text_hex if c else '#111827' }};">
+    {% if count_val != '' %}{{ count_val }}{% if badge_color_text %} {% endif %}{% endif %}{{ badge_color_text }}{% if not is_default %} ({{ current_st }}){% endif %}
+  </span>
+{% endmacro %}
