@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+from typing import Any
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -59,11 +60,32 @@ logger = logging.getLogger(__name__)
 IS_PROD = os.environ.get("APP_ENV", "development").lower() == "production"
 
 
+class YarnSwatchSnapshot(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    brand: str | None = None
+    line: str | None = None
+    colorway: str | None = None
+    weight: str | int | float | None = None
+    skein_yards: int | float | None = None
+    skein_grams: int | float | None = None
+
+
+class PaletteEntry(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    bg: str | None = None
+    text: str | None = None
+    source: str | None = None
+    yarn_id: int | str | None = None
+    snapshot: YarnSwatchSnapshot | dict[str, Any] | None = None
+
+
 class ProgressPayload(BaseModel):
     completed_rows: dict[str, bool] = Field(default_factory=dict)
     row_stitches_done: dict[str, int] = Field(default_factory=dict)
-    custom_palette: dict[str, dict[str, str] | str] = Field(default_factory=dict)
-    ui_state: dict[str, object] = Field(default_factory=dict)
+    custom_palette: dict[str, PaletteEntry | str] = Field(default_factory=dict)
+    ui_state: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProgressResponse(ProgressPayload):
@@ -687,20 +709,25 @@ async def save_pattern_progress(
     result = await db.execute(stmt)
     record = result.scalar_one_or_none()
 
+    serialized_palette = {
+        k: (v.model_dump(mode="json") if isinstance(v, PaletteEntry) else v)
+        for k, v in payload.custom_palette.items()
+    }
+
     if record is None:
         record = PatternProgress(
             pattern_id=pattern_id,
             customer_id=customer.id,
             completed_rows=payload.completed_rows,
             row_stitches_done=payload.row_stitches_done,
-            custom_palette=payload.custom_palette,
+            custom_palette=serialized_palette,
             ui_state=payload.ui_state,
         )
         db.add(record)
     else:
         record.completed_rows = payload.completed_rows
         record.row_stitches_done = payload.row_stitches_done
-        record.custom_palette = payload.custom_palette
+        record.custom_palette = serialized_palette
         record.ui_state = payload.ui_state
 
     logger.debug(
