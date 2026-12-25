@@ -540,6 +540,31 @@
   let activeYarnSlotKey = null;
   let yarnSearchTimer = null;
 
+  function normalizeYarnApiItem(y) {
+    const line = y?.yarn_line || {};
+    const hex = y?.hex_color || y?.hex || '#e5e7eb';
+    const colorway = y?.brand_color_name || y?.colorway || y?.name || 'Unknown';
+    const brand = line.brand || y?.brand || 'Unknown Brand';
+    const productLine = line.product_name || y?.line || null;
+    const weight =
+      line.weight_number && line.weight_name
+        ? `${line.weight_number} - ${line.weight_name}`
+        : (line.weight_name || y?.weight || null);
+
+    return {
+      id: y?.id ?? null,
+      sku: y?.sku ?? null,
+      brand,
+      line: productLine,
+      colorway,
+      name: colorway,
+      weight,
+      hex,
+      skein_yards: line.yards_length ?? y?.skein_yards ?? null,
+      skein_grams: line.net_weight_amount ?? y?.skein_grams ?? null,
+    };
+  }
+
   function openYarnPicker(slotKey, slotLabel) {
     const normalizedKey = normalizeRowColorKey(slotKey) || slotKey;
     const modal = document.getElementById('yarn-picker-modal');
@@ -580,7 +605,10 @@
       const res = await fetch(`${YARN_API_BASE}/search?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const yarns = Array.isArray(data) ? data : (data.items || []);
+      const rawYarns = Array.isArray(data)
+        ? data
+        : (data.results || data.items || data.yarns || data.data?.items || []);
+      const yarns = rawYarns.map(normalizeYarnApiItem);
 
       if (!Array.isArray(yarns) || yarns.length === 0) {
         resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">No matching yarns found.</li>';
@@ -609,7 +637,8 @@
     }
   }
 
-  function applyYarnSelection(yarn) {
+  function applyYarnSelection(rawYarn) {
+    const yarn = normalizeYarnApiItem(rawYarn);
     if (!activeYarnSlotKey || !yarn) return;
     const slotKey = activeYarnSlotKey;
     const hex = yarn.hex || '#e5e7eb';
