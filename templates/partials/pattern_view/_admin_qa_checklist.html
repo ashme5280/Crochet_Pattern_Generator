@@ -1,41 +1,150 @@
 {% if is_admin %}
   {% set qa_data = qa_checklist if (qa_checklist is defined and qa_checklist is mapping) else {} %}
   {% set qa_items = qa_data.get("items") if (qa_data.get("items") is mapping) else {} %}
-  {% set qa_hidden = qa_data.get("hidden", false) %}
-<section id="admin-qa-checklist"
-         class="admin-qa-card"
-         data-pattern-id="{{ pattern.id }}"
-         data-hidden="{{ 'true' if qa_hidden else 'false' }}"
-         {% if qa_hidden %}hidden{% endif %}>
-  <div class="admin-qa-header">
-    <strong>Admin QA Checklist</strong>
-    <span id="admin-qa-progress">0 / 10</span>
-    <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
+  {% set tasks = [
+    ("pattern_parsed", "Pattern Parsed Correctly"),
+    ("updated_title", "Updated Title"),
+    ("sku_shopify", "SKU Tag Uploaded, and in Shopify"),
+    ("creator_label", "Creator label Updated"),
+    ("profile_photo", "Profile Photo Uploaded"),
+    ("original_pdf", "Original PDF Uploaded"),
+    ("additional_photos", "Additional Photos Uploaded"),
+    ("supplies_colors_labels", "Supplies List, Color Pills and Labels Updated"),
+    ("videos_uploaded", "Videos Uploaded"),
+    ("progress_photos", "Progress Photos Uploaded")
+  ] %}
+  {% set ns = namespace(checked_count=0) %}
+  {% for key, _label in tasks %}
+    {% if qa_items.get(key, false) %}
+      {% set ns.checked_count = ns.checked_count + 1 %}
+    {% endif %}
+  {% endfor %}
+  {% set all_done = (ns.checked_count == tasks|length) %}
+  {% set qa_hidden = qa_data.get("hidden", false) or all_done %}
+
+  <div id="admin-qa-reopen-bar"
+       class="admin-qa-reopen-bar"
+       {% if not qa_hidden %}hidden{% endif %}>
+    <a href="#admin-qa-checklist"
+       id="admin-qa-reopen-link"
+       class="admin-qa-reopen-link">
+      Show Admin QA Checklist ({{ ns.checked_count }} / {{ tasks|length }})
+    </a>
   </div>
-  <ul class="admin-qa-list">
-    {% set tasks = [
-      ("pattern_parsed", "Pattern Parsed Correctly"),
-      ("updated_title", "Updated Title"),
-      ("sku_shopify", "SKU Tag Uploaded, and in Shopify"),
-      ("creator_label", "Creator label Updated"),
-      ("profile_photo", "Profile Photo Uploaded"),
-      ("original_pdf", "Original PDF Uploaded"),
-      ("additional_photos", "Additional Photos Uploaded"),
-      ("supplies_colors_labels", "Supplies List, Color Pills and Labels Updated"),
-      ("videos_uploaded", "Videos Uploaded"),
-      ("progress_photos", "Progress Photos Uploaded")
-    ] %}
-    {% for key, label in tasks %}
-      <li>
-        <label>
-          <input type="checkbox"
-                 class="js-qa-item"
-                 data-qa-key="{{ key }}"
-                 {% if qa_items.get(key, false) %}checked{% endif %} />
-          <span>{{ label }}</span>
-        </label>
-      </li>
-    {% endfor %}
-  </ul>
-</section>
+
+  <section id="admin-qa-checklist"
+           class="admin-qa-card"
+           data-pattern-id="{{ pattern.id }}"
+           data-hidden="{{ 'true' if qa_hidden else 'false' }}"
+           {% if qa_hidden %}hidden{% endif %}>
+    <div class="admin-qa-header">
+      <div class="admin-qa-title-group">
+        <strong>Admin QA Checklist</strong>
+        <span id="admin-qa-progress" class="admin-qa-progress">{{ ns.checked_count }} / {{ tasks|length }}</span>
+      </div>
+      <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
+    </div>
+    <ul class="admin-qa-list">
+      {% for key, label in tasks %}
+        <li class="admin-qa-item">
+          <label class="admin-qa-label">
+            <input type="checkbox"
+                   class="js-qa-item"
+                   data-qa-key="{{ key }}"
+                   {% if qa_items.get(key, false) %}checked{% endif %} />
+            <span>{{ label }}</span>
+          </label>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <style>
+    .admin-qa-reopen-bar {
+      margin: 0.5rem 0 0.75rem;
+      padding: 0.45rem 0.75rem;
+      background: #fef9c3;
+      border: 1px solid #eab308;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+    }
+    .admin-qa-reopen-bar[hidden] {
+      display: none;
+    }
+    .admin-qa-reopen-link {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: #854d0e;
+      text-decoration: underline;
+    }
+    .admin-qa-card {
+      margin: 0.5rem 0 0.85rem;
+      padding: 0.85rem 1rem;
+      background: #fefce8;
+      border: 1px solid #eab308;
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(133, 77, 14, 0.08);
+    }
+    .admin-qa-card[hidden] {
+      display: none;
+    }
+    .admin-qa-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.65rem;
+      padding-bottom: 0.45rem;
+      border-bottom: 1px solid #fde047;
+    }
+    .admin-qa-title-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      color: #713f12;
+    }
+    .admin-qa-progress {
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      background: #fef08a;
+      color: #854d0e;
+    }
+    .admin-qa-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.4rem 1rem;
+    }
+    .admin-qa-item {
+      margin: 0;
+      padding: 0;
+    }
+    .admin-qa-label {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      margin: 0;
+      font-size: 0.9rem;
+      line-height: 1.35;
+      color: #1f2937;
+      cursor: pointer;
+    }
+    .admin-qa-label input[type="checkbox"] {
+      flex: 0 0 auto;
+      width: auto;
+      margin: 0.2rem 0 0;
+      cursor: pointer;
+    }
+    @media (max-width: 640px) {
+      .admin-qa-list {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 {% endif %}

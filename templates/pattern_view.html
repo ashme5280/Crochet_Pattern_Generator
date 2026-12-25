@@ -1,5 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
+{% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
+{% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
+{% set can_import_yarn_api = current_view_as in ['admin', 'member'] %}
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -22,6 +25,15 @@
       cursor: pointer;
       box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
     }
+    .admin-drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      z-index: 990;
+    }
+    .admin-drawer-backdrop[hidden] {
+      display: none;
+    }
     .admin-slide-drawer {
       position: fixed;
       top: 0;
@@ -30,7 +42,7 @@
       height: 100vh;
       background: #ffffff;
       border-left: 1px solid #cbd5e1;
-      box-shadow: -8px 0 24px rgba(15, 23, 42, 0.14);
+      box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18);
       z-index: 1000;
       padding: 1rem;
       display: flex;
@@ -79,9 +91,6 @@
     }
   </style>
 </head>
-{% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
-{% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
-{% set can_import_yarn_api = current_view_as in ['admin', 'member'] %}
 <body
   id="pattern-app"
   data-pattern-id="{{ pattern_id }}"
@@ -142,6 +151,8 @@
       Admin Links
     </button>
 
+    <div id="admin-links-backdrop" class="admin-drawer-backdrop" hidden></div>
+
     <aside
       id="admin-links-drawer-panel"
       class="admin-slide-drawer"
@@ -184,23 +195,35 @@
   {% if real_admin %}
     <script src="{{ url_for('static', path='js/pattern_admin_qa.js') }}" defer></script>
     <script>
-      document.addEventListener("DOMContentLoaded", () => {
-        const openBtn = document.getElementById("open-admin-links-drawer");
-        const closeBtn = document.getElementById("close-admin-links-drawer");
-        const panel = document.getElementById("admin-links-drawer-panel");
-        if (!openBtn || !panel) return;
+      (() => {
+        const initDrawer = () => {
+          const openBtn = document.getElementById("open-admin-links-drawer");
+          const closeBtn = document.getElementById("close-admin-links-drawer");
+          const panel = document.getElementById("admin-links-drawer-panel");
+          const backdrop = document.getElementById("admin-links-backdrop");
+          if (!openBtn || !panel || openBtn.dataset.drawerBound) return;
+          openBtn.dataset.drawerBound = "true";
 
-        const setOpen = (isOpen) => {
-          panel.hidden = !isOpen;
-          openBtn.setAttribute("aria-expanded", String(isOpen));
+          const setOpen = (isOpen) => {
+            panel.hidden = !isOpen;
+            if (backdrop) backdrop.hidden = !isOpen;
+            openBtn.setAttribute("aria-expanded", String(isOpen));
+          };
+
+          openBtn.addEventListener("click", () => setOpen(panel.hidden));
+          closeBtn?.addEventListener("click", () => setOpen(false));
+          backdrop?.addEventListener("click", () => setOpen(false));
+          document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !panel.hidden) setOpen(false);
+          });
         };
 
-        openBtn.addEventListener("click", () => setOpen(panel.hidden));
-        closeBtn?.addEventListener("click", () => setOpen(false));
-        document.addEventListener("keydown", (e) => {
-          if (e.key === "Escape" && !panel.hidden) setOpen(false);
-        });
-      });
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", initDrawer, { once: true });
+        } else {
+          initDrawer();
+        }
+      })();
     </script>
   {% endif %}
 </body>
