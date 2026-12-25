@@ -6,17 +6,93 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("admin-qa-reopen-btn");
   if (!card) return;
 
-  const patternId = card.dataset.patternId;
+  const appEl = document.getElementById("pattern-app") || document.body;
+  const patternId = card.dataset.patternId || appEl.dataset.patternId || "";
+  const customerId = appEl.dataset.customerId || "";
+  const storageKey = customerId
+    ? `ashme_admin_qa:${customerId}:${patternId}`
+    : `ashme_admin_qa:${patternId}`;
+
   const checkboxes = Array.from(card.querySelectorAll(".js-qa-item"));
   const progressEl = document.getElementById("admin-qa-progress");
   const hideBtn = document.getElementById("admin-qa-hide-btn");
 
+  function readLocalState() {
+    if (!patternId) return { hidden: null, items: {} };
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || typeof parsed !== "object") return { hidden: null, items: {} };
+      return {
+        hidden: typeof parsed.hidden === "boolean" ? parsed.hidden : null,
+        items: parsed.items && typeof parsed.items === "object" ? parsed.items : {},
+      };
+    } catch (_) {
+      return { hidden: null, items: {} };
+    }
+  }
+
+  function writeLocalState(nextState) {
+    if (!patternId) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(nextState));
+    } catch (_) {}
+  }
+
+  function getCurrentItemsMap() {
+    const map = {};
+    checkboxes.forEach((cb) => {
+      const key = cb.dataset.qaKey;
+      if (key) map[key] = Boolean(cb.checked);
+    });
+    return map;
+  }
+
+  function hydrateCheckboxesFromStorage() {
+    const saved = readLocalState();
+    const serverItems = {};
+    checkboxes.forEach((cb) => {
+      const key = cb.dataset.qaKey;
+      if (!key) return;
+      serverItems[key] = Boolean(cb.checked);
+      if (Object.prototype.hasOwnProperty.call(saved.items, key)) {
+        cb.checked = Boolean(saved.items[key]);
+      }
+    });
+
+    if (typeof saved.hidden === "boolean") {
+      setChecklistHidden(saved.hidden);
+    }
+
+    return { hidden: saved.hidden, items: { ...serverItems, ...saved.items } };
+  }
+
   async function saveQaPatch(qaChecklistPayload) {
+    const current = readLocalState();
+    const mergedItems = {
+      ...getCurrentItemsMap(),
+      ...(current.items || {}),
+      ...(qaChecklistPayload.items || {}),
+    };
+    const nextHidden =
+      typeof qaChecklistPayload.hidden === "boolean"
+        ? qaChecklistPayload.hidden
+        : Boolean(card.hidden);
+
+    writeLocalState({ hidden: nextHidden, items: mergedItems });
+
+    if (!patternId) return;
+
     const resp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ qa_checklist: qaChecklistPayload }),
+      body: JSON.stringify({
+        qa_checklist: {
+          hidden: nextHidden,
+          items: mergedItems,
+        },
+      }),
     });
     if (!resp.ok) {
       console.warn("Failed to save QA checklist:", resp.status);
@@ -46,7 +122,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setChecklistHidden(true);
       saveQaPatch({
         hidden: true,
-        items: Object.fromEntries(checkboxes.map((cb) => [cb.dataset.qaKey, cb.checked])),
+        items: getCurrentItemsMap(),
       });
     } else if (reopenBar) {
       reopenBar.hidden = !card.hidden;
@@ -65,7 +141,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   hideBtn?.addEventListener("click", async () => {
     setChecklistHidden(true);
-    await saveQaPatch({ hidden: true, items: {} });
+    await saveQaPatch({ hidden: true, items: getCurrentItemsMap() });
   });
 
   reopenLink?.addEventListener("click", async (e) => {
@@ -73,8 +149,9 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
     }
     setChecklistHidden(false);
-    await saveQaPatch({ hidden: false, items: {} });
+    await saveQaPatch({ hidden: false, items: getCurrentItemsMap() });
   });
 
+  hydrateCheckboxesFromStorage();
   syncUi({ autoHide: false });
 });

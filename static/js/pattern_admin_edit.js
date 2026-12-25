@@ -51,6 +51,14 @@ document.addEventListener("DOMContentLoaded", () => {
     return fallback;
   }
 
+  function normalizeKey(raw) {
+    if (!raw) return "";
+    if (window.PatternPalette?.normalizeKey) {
+      return window.PatternPalette.normalizeKey(raw) || String(raw).trim();
+    }
+    return String(raw).trim().replace(/\s+/g, " ");
+  }
+
   function computeContrastTextHex(hex) {
     const clean = normalizeHex(hex, "#6b7280").slice(1);
     const r = parseInt(clean.slice(0, 2), 16) / 255;
@@ -334,7 +342,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (e.target.closest(".js-move-tutorial-up") && row.previousElementSibling) {
       row.parentNode.insertBefore(row, row.previousElementSibling);
     } else if (e.target.closest(".js-move-tutorial-down") && row.nextElementSibling) {
-      row.parentNode.insertBefore(row.nextElementSibling, row);
+      row.parentNode.insertBefore(row, row.nextElementSibling);
     }
   });
 
@@ -429,7 +437,23 @@ document.addEventListener("DOMContentLoaded", () => {
     return nextLabel;
   }
 
-  function applyLiveDomUpdates(data) {
+  function buildOverridesMapFromColors(colors) {
+    const map = {};
+    colors.forEach((c) => {
+      const key = normalizeKey(c?.name);
+      const hex = normalizeHex(c?.bg_hex, "");
+      if (key && hex) {
+        map[key] = {
+          bg: hex,
+          text: c.text_hex || computeContrastTextHex(hex),
+          label: c.label || c.name,
+        };
+      }
+    });
+    return map;
+  }
+
+  function applyLiveDomUpdates(data, fallbackOverrides = null) {
     if (data.title) {
       const titleEl = document.querySelector("[data-pattern-title]");
       if (titleEl) titleEl.textContent = data.title;
@@ -452,57 +476,75 @@ document.addEventListener("DOMContentLoaded", () => {
       data.colors.forEach((c) => {
         if (!c.name) return;
         const nextLabel = c.label || c.name;
-        const key = c.name.toLowerCase();
+        const normKey = normalizeKey(c.name);
+        const lowerKey = normKey.toLowerCase();
         const nextBg = normalizeHex(c.bg_hex, "#e5e7eb");
         const nextFg = c.text_hex || computeContrastTextHex(nextBg);
 
-        document
-          .querySelectorAll(`[data-color-pill="${CSS.escape(c.name)}"]`)
-          .forEach((pill) => {
-            pill.dataset.baseLabel = nextLabel;
-            pill.dataset.defaultBg = nextBg;
-            pill.dataset.defaultText = nextFg;
-            pill.style.backgroundColor = nextBg;
-            pill.style.color = nextFg;
+        document.querySelectorAll(".color-pill[data-color-key]").forEach((pill) => {
+          if (normalizeKey(pill.dataset.colorKey).toLowerCase() !== lowerKey) return;
+          pill.dataset.baseLabel = nextLabel;
+          pill.dataset.defaultBg = nextBg;
+          pill.dataset.defaultText = nextFg;
+          pill.style.backgroundColor = nextBg;
+          pill.style.color = nextFg;
+          if (pill.closest("#palette-editor-details .palette-item")) {
+            pill.textContent = nextLabel;
+          } else {
             pill.textContent = formatPillLabel(pill, nextLabel);
-          });
+          }
+        });
 
-        const labelInput = document.querySelector(
-          `.palette-label-input[data-color-key="${CSS.escape(key)}"]`
-        );
-        if (labelInput) {
-          labelInput.dataset.defaultLabel = nextLabel;
-        }
+        document.querySelectorAll(".palette-label-input").forEach((labelInput) => {
+          if (normalizeKey(labelInput.dataset.colorKey).toLowerCase() === lowerKey) {
+            labelInput.dataset.defaultLabel = nextLabel;
+          }
+        });
 
-        const colorInput = document.querySelector(
-          `.palette-color-input[data-color-key="${CSS.escape(key)}"]`
-        );
-        if (colorInput) {
-          colorInput.dataset.defaultBg = nextBg;
-          colorInput.dataset.defaultText = nextFg;
-          colorInput.value = nextBg;
-        }
+        document.querySelectorAll(".palette-color-input").forEach((colorInput) => {
+          if (normalizeKey(colorInput.dataset.colorKey).toLowerCase() === lowerKey) {
+            colorInput.dataset.defaultBg = nextBg;
+            colorInput.dataset.defaultText = nextFg;
+            colorInput.value = nextBg;
+          }
+        });
       });
 
       document.querySelectorAll("#admin-color-pills-list .admin-color-row").forEach((row) => {
-        const name = row.dataset.origName;
-        const match = data.colors.find((c) => c.name === name);
-        if (match && match.bg_hex) {
-          row.dataset.initialBg = normalizeHex(match.bg_hex, row.dataset.initialBg || "#e5e7eb");
-        }
-      });
+        const name = row.dataset.origName || "";
+        const lowerName = normalizeKey(name).toLowerCase();
+        const match = data.colors.find((c) => normalizeKey(c.name).toLowerCase() === lowerName);
+        if (!match) return;
 
-      if (typeof window.applySavedColorLabelsToDom === "function") {
-        window.applySavedColorLabelsToDom();
-      }
+        const nextBg = normalizeHex(match.bg_hex, row.dataset.initialBg || "#e5e7eb");
+        const nextFg = match.text_hex || computeContrastTextHex(nextBg);
+        const nextLabel = match.label || name;
+        row.dataset.initialBg = nextBg;
+
+        const preview = row.querySelector(".js-admin-pill-preview");
+        const labelInput = row.querySelector(".js-color-label-input");
+        const hexInput = row.querySelector(".js-color-hex-input");
+        const hexText = row.querySelector(".js-color-hex-text");
+
+        if (preview) {
+          preview.textContent = nextLabel;
+          preview.style.backgroundColor = nextBg;
+          preview.style.color = nextFg;
+        }
+        if (labelInput) labelInput.value = nextLabel;
+        if (hexInput) hexInput.value = nextBg;
+        if (hexText) hexText.value = nextBg;
+      });
     }
 
     if (Array.isArray(data.supplies)) {
       initialState.supplies = data.supplies;
+      renderSupplyRows(data.supplies);
     }
 
     if (Array.isArray(data.tutorials)) {
       initialState.tutorials = data.tutorials;
+      renderTutorialRows(data.tutorials);
     }
 
     if (initialDataEl) {
@@ -511,6 +553,22 @@ document.addEventListener("DOMContentLoaded", () => {
         supplies: initialState.supplies,
         tutorials: initialState.tutorials,
       });
+    }
+
+    const overridesFromResponse =
+      data.color_overrides ||
+      data.colorOverrides ||
+      (Array.isArray(data.colors) ? buildOverridesMapFromColors(data.colors) : null) ||
+      fallbackOverrides;
+
+    if (overridesFromResponse && Object.keys(overridesFromResponse).length > 0) {
+      document.dispatchEvent(
+        new CustomEvent("pattern:admin-palette-updated", {
+          detail: { colorOverrides: overridesFromResponse },
+        })
+      );
+    } else if (typeof window.applySavedColorLabelsToDom === "function") {
+      window.applySavedColorLabelsToDom();
     }
   }
 
@@ -606,10 +664,9 @@ document.addEventListener("DOMContentLoaded", () => {
         supplies,
         tutorials,
       });
-      applyLiveDomUpdates(updated);
+      applyLiveDomUpdates(updated, colorOverrides);
       setStatus("Saved changes for all viewers.");
       closeModal();
-      window.location.reload();
     } catch (err) {
       setStatus(err.message || "Error saving changes.", true);
     } finally {
@@ -636,7 +693,6 @@ document.addEventListener("DOMContentLoaded", () => {
       applyLiveDomUpdates(updated);
       setStatus("Overrides reset to parsed pattern.");
       closeModal();
-      window.location.reload();
     } catch (err) {
       setStatus(err.message || "Could not reset overrides.", true);
     } finally {

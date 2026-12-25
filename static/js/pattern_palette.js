@@ -661,6 +661,73 @@
       const key = normalizeRowColorKey(rawKey);
       return getEffectiveLabelForKey(key.toLowerCase(), fallbackLabel || key);
     },
+    syncAdminColorDefaults(colorOverrides, { clearMatchingLocalOverrides = true } = {}) {
+      if (!colorOverrides || typeof colorOverrides !== 'object') return;
+
+      const normalizedEntries = new Map();
+      for (const [rawKey, entry] of Object.entries(colorOverrides)) {
+        const key = normalizeRowColorKey(rawKey);
+        const hex = normalizeHex(typeof entry === 'string' ? entry : (entry?.bg || entry?.hex));
+        if (key && hex) {
+          normalizedEntries.set(key.toLowerCase(), { key, hex });
+        }
+      }
+
+      document.querySelectorAll('.color-pill[data-color-key]').forEach(pill => {
+        const lower = normalizeRowColorKey(pill.dataset.colorKey).toLowerCase();
+        const match = normalizedEntries.get(lower);
+        if (!match) return;
+        pill.dataset.defaultBg = match.hex;
+        if (pill.dataset.defaultColor !== undefined) {
+          pill.dataset.defaultColor = match.hex;
+        }
+      });
+
+      document.querySelectorAll('.palette-color-input').forEach(picker => {
+        const lower = normalizeRowColorKey(picker.dataset.colorKey).toLowerCase();
+        const match = normalizedEntries.get(lower);
+        if (!match) return;
+        picker.dataset.defaultBg = match.hex;
+      });
+
+      document.querySelectorAll('dialog[open] [data-color-key], [data-admin-palette-panel] [data-color-key]').forEach(el => {
+        const lower = normalizeRowColorKey(el.dataset.colorKey).toLowerCase();
+        const match = normalizedEntries.get(lower);
+        if (!match) return;
+
+        if (el.matches('input[type="color"], input[data-hex-input], .admin-color-hex-input')) {
+          el.value = match.hex;
+        }
+        if (el.classList.contains('color-pill')) {
+          el.dataset.defaultBg = match.hex;
+          el.style.backgroundColor = match.hex;
+          el.style.color = getContrastTextHex(match.hex);
+          el.style.border = getSwatchBorder(match.hex);
+        }
+      });
+
+      if (clearMatchingLocalOverrides && normalizedEntries.size > 0) {
+        const storageKey = getActivePaletteKey();
+        const saved = readSavedPalette(storageKey);
+        let changed = false;
+        for (const k of Object.keys(saved)) {
+          const lower = normalizeRowColorKey(k).toLowerCase();
+          if (normalizedEntries.has(lower)) {
+            delete saved[k];
+            changed = true;
+          }
+        }
+        if (changed) {
+          if (Object.keys(saved).length > 0) {
+            safeSetItem(storageKey, JSON.stringify(saved));
+          } else {
+            safeRemoveItem(storageKey);
+          }
+        }
+      }
+
+      applySavedPaletteToDOM();
+    },
     importOverrides(rawOverrides, { version = 1 } = {}) {
       const migrated = migratePaletteOverrides(rawOverrides);
       const storageKey = getActivePaletteKey();
@@ -694,7 +761,6 @@
     },
   };
 
-  // --- YarnAPI Picker Integration ---
   const YARN_API_BASE = '/apps/yarn/api';
   let activeYarnSlotKey = null;
   let yarnSearchTimer = null;
@@ -857,7 +923,6 @@
     if (modal && modal.open) modal.close();
   }
 
-  // --- Two-Step Saved/Pinned Palette Import & Slot Mapper ---
   const YARN_PALETTES_ENDPOINT = '/apps/yarn/api/palettes/saved';
   let loadedSavedPalettes = [];
   let activeImportPalette = null;
@@ -1207,6 +1272,15 @@
     });
 
     applySavedPaletteToDOM();
+  });
+
+  document.addEventListener('pattern:admin-palette-updated', (event) => {
+    const overrides = event.detail?.colorOverrides || event.detail?.color_overrides;
+    if (overrides && window.PatternPalette?.syncAdminColorDefaults) {
+      window.PatternPalette.syncAdminColorDefaults(overrides, {
+        clearMatchingLocalOverrides: true,
+      });
+    }
   });
 
   applySavedPaletteToDOM();

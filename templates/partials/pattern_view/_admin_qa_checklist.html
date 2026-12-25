@@ -1,5 +1,6 @@
 {% if is_admin %}
-  {% set qa_data = qa_checklist if (qa_checklist is defined and qa_checklist is mapping) else {} %}
+  {% set fallback_qa = overrides.get("qa_checklist") if (overrides is defined and overrides is mapping and overrides.get("qa_checklist") is mapping) else {} %}
+  {% set qa_data = qa_checklist if (qa_checklist is defined and qa_checklist is mapping) else fallback_qa %}
   {% set qa_items = qa_data.get("items") if (qa_data.get("items") is mapping) else {} %}
   {% set tasks = [
     ("pattern_parsed", "Pattern Parsed Correctly"),
