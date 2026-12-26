@@ -24,7 +24,8 @@
     .btn-primary:hover, button:hover { background: #1d4ed8; }
     .toolbar-btn { padding: 0.45rem 0.8rem; font-size: 0.88rem; }
     .toolbar-btn.secondary { background: #fff; color: #374151; border: 1px solid #cbd5e1; }
-    .toolbar-btn.secondary:hover { background: #f1f5f9; }
+    .toolbar-btn.secondary:hover:not(:disabled) { background: #f1f5f9; }
+    .toolbar-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     ul.pattern-list { list-style: none; padding: 0; margin: 0; }
     ul.pattern-list li.pattern-item { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.85rem 0; border-bottom: 1px solid #f3f4f6; }
     ul.pattern-list li.pattern-item:last-child { border-bottom: none; }
@@ -70,6 +71,21 @@
       padding: 1rem 0.5rem;
       font-size: 0.92rem;
       color: #6b7280;
+      text-align: center;
+    }
+    .library-pagination {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      margin-top: 1rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid #e5e7eb;
+    }
+    .library-page-info {
+      font-size: 0.86rem;
+      color: #4b5563;
+      min-width: 6.5rem;
       text-align: center;
     }
 
@@ -326,11 +342,11 @@
                    id="library-search"
                    class="library-search-input"
                    placeholder="Search patterns by title or sku"
-                   oninput="filterAndSortLibrary()" />
+                   oninput="onLibraryFilterChange()" />
 
             <select id="library-sort"
                     class="library-sort-select"
-                    onchange="filterAndSortLibrary()">
+                    onchange="onLibraryFilterChange()">
               <option value="default" selected>Sort: Default Order</option>
               <option value="all">All</option>
               <option value="my-patterns">My Patterns</option>
@@ -404,6 +420,24 @@
             {% endfor %}
           </ul>
 
+          <div id="library-pagination" class="library-pagination" style="display: none;">
+            <button type="button"
+                    id="library-prev-btn"
+                    class="toolbar-btn secondary"
+                    aria-label="Previous page"
+                    onclick="changeLibraryPage(-1)">
+              ←
+            </button>
+            <span id="library-page-info" class="library-page-info">Page 1 of 1</span>
+            <button type="button"
+                    id="library-next-btn"
+                    class="toolbar-btn secondary"
+                    aria-label="Next page"
+                    onclick="changeLibraryPage(1)">
+              →
+            </button>
+          </div>
+
           <div id="library-empty-msg" class="library-empty-msg">
             No patterns match your current search or filter.
           </div>
@@ -419,9 +453,6 @@
             <h2 style="margin:0; font-size:1.15rem;">My Pattern Access Requests</h2>
             <div class="meta">Track orders you submitted for manual pattern unlocking</div>
           </div>
-          <button type="button" class="toolbar-btn secondary" onclick="toggleAccessHelpModal(true)">
-            Submit Request
-          </button>
         </div>
         <ul id="my-access-requests-list" class="req-list">
           <li class="meta">Loading your requests…</li>
@@ -526,6 +557,8 @@
     const CURRENT_CUSTOMER_ID = document.body.dataset.customerId || '';
     const CURRENT_CUSTOMER_EMAIL = (document.body.dataset.customerEmail || '').toLowerCase();
     const IS_ADMIN_PAGE = document.body.dataset.isAdmin === '1';
+    const LIBRARY_PAGE_SIZE = 10;
+    let currentLibraryPage = 1;
     let serverProgressSummary = null;
     let accessRequestsCache = [];
 
@@ -910,7 +943,7 @@
         return titleA.localeCompare(titleB) || (orderA - orderB);
       });
 
-      let visibleCount = 0;
+      const matchingItems = [];
       sorted.forEach(({ item, progress }) => {
         listEl.appendChild(item);
 
@@ -920,19 +953,56 @@
         const searchMatch = !query || title.includes(query) || sku.includes(query) || designer.includes(query);
         const filterMatch = matchesSortFilter(item, sortMode, progress);
 
-        const show = searchMatch && filterMatch;
-        item.style.display = show ? 'flex' : 'none';
-        if (show) visibleCount += 1;
+        if (searchMatch && filterMatch) {
+          matchingItems.push(item);
+        } else {
+          item.style.display = 'none';
+        }
+      });
+
+      const totalPages = Math.max(1, Math.ceil(matchingItems.length / LIBRARY_PAGE_SIZE));
+      if (currentLibraryPage > totalPages) currentLibraryPage = totalPages;
+      if (currentLibraryPage < 1) currentLibraryPage = 1;
+
+      const startIdx = (currentLibraryPage - 1) * LIBRARY_PAGE_SIZE;
+      const endIdx = startIdx + LIBRARY_PAGE_SIZE;
+
+      matchingItems.forEach((item, idx) => {
+        item.style.display = (idx >= startIdx && idx < endIdx) ? 'flex' : 'none';
       });
 
       const countEl = document.getElementById('library-count');
       if (countEl) {
-        countEl.textContent = `Showing ${visibleCount} of ${items.length} patterns`;
+        countEl.textContent = `Showing ${matchingItems.length} of ${items.length} patterns`;
       }
       const emptyEl = document.getElementById('library-empty-msg');
       if (emptyEl) {
-        emptyEl.style.display = visibleCount === 0 ? 'block' : 'none';
+        emptyEl.style.display = matchingItems.length === 0 ? 'block' : 'none';
       }
+
+      const paginationEl = document.getElementById('library-pagination');
+      const pageInfoEl = document.getElementById('library-page-info');
+      const prevBtn = document.getElementById('library-prev-btn');
+      const nextBtn = document.getElementById('library-next-btn');
+      if (paginationEl) {
+        paginationEl.style.display = matchingItems.length > LIBRARY_PAGE_SIZE ? 'flex' : 'none';
+      }
+      if (pageInfoEl) {
+        pageInfoEl.textContent = `Page ${currentLibraryPage} of ${totalPages}`;
+      }
+      if (prevBtn) prevBtn.disabled = currentLibraryPage <= 1;
+      if (nextBtn) nextBtn.disabled = currentLibraryPage >= totalPages;
+    }
+
+    function onLibraryFilterChange() {
+      currentLibraryPage = 1;
+      filterAndSortLibrary();
+    }
+
+    function changeLibraryPage(delta) {
+      currentLibraryPage += delta;
+      filterAndSortLibrary();
+      document.getElementById('pattern-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     function resetLibraryFilters() {
@@ -940,6 +1010,7 @@
       const sortSelect = document.getElementById('library-sort');
       if (searchInput) searchInput.value = '';
       if (sortSelect) sortSelect.value = 'default';
+      currentLibraryPage = 1;
       filterAndSortLibrary();
     }
 
