@@ -370,3 +370,99 @@ async def admin_photo_moderation_page(
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     """Admin-only page for approving pending public photos and auditing all uploads for abuse."""
+    view_ctx = await get_view_context(request, admin_customer)
+
+    patterns_res = await db.execute(select(Pattern).order_by(Pattern.title))
+    patterns = patterns_res.scalars().all()
+
+    pending_stmt = (
+        select(ProgressPhoto)
+        .options(
+            joinedload(ProgressPhoto.customer),
+            joinedload(ProgressPhoto.pattern),
+        )
+        .where(
+            ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
+            ProgressPhoto.moderation_status == ModerationStatus.PENDING,
+        )
+        .order_by(desc(ProgressPhoto.created_at))
+    )
+    pending_rows = (await db.execute(pending_stmt)).scalars().all()
+    pending_photos = [
+        {
+            "id": str(p.id),
+            "pattern_id": str(p.pattern_id),
+            "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
+            "customer_id": p.customer_id,
+            "author_name": _member_byline(p.customer),
+            "uploader_email": p.customer.email if p.customer else None,
+            "caption": p.caption,
+            "photo_kind": p.photo_kind.value,
+            "row_number": p.row_number,
+            "visibility": p.visibility.value,
+            "moderation_status": p.moderation_status.value,
+            "image_url": storage.generate_read_url(p.storage_key),
+            "created_at": p.created_at,
+        }
+        for p in pending_rows
+    ]
+
+    audit_stmt = (
+        select(ProgressPhoto)
+        .options(
+            joinedload(ProgressPhoto.customer),
+            joinedload(ProgressPhoto.pattern),
+        )
+    )
+    if customer_id is not None:
+        audit_stmt = audit_stmt.where(ProgressPhoto.customer_id == customer_id)
+    if pattern_id is not None:
+        audit_stmt = audit_stmt.where(ProgressPhoto.pattern_id == pattern_id)
+    if visibility is not None:
+        audit_stmt = audit_stmt.where(ProgressPhoto.visibility == visibility)
+    if photo_kind is not None:
+        audit_stmt = audit_stmt.where(ProgressPhoto.photo_kind == photo_kind)
+
+    audit_rows = (
+        await db.execute(audit_stmt.order_by(desc(ProgressPhoto.created_at)).limit(200))
+    ).scalars().all()
+    audit_photos = [
+        {
+            "id": str(p.id),
+            "pattern_id": str(p.pattern_id),
+            "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
+            "customer_id": p.customer_id,
+            "author_name": _member_byline(p.customer),
+            "uploader_email": p.customer.email if p.customer else None,
+            "caption": p.caption,
+            "visibility": p.visibility.value,
+            "moderation_status": p.moderation_status.value,
+            "rejection_reason": p.rejection_reason,
+            "photo_kind": p.photo_kind.value,
+            "row_number": p.row_number,
+            "image_url": storage.generate_read_url(p.storage_key),
+            "share_url": _build_share_url(p),
+            "created_at": p.created_at,
+        }
+        for p in audit_rows
+    ]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_photo_moderation.html",
+        context={
+            "customer": admin_customer,
+            "actual_is_admin": view_ctx["actual_is_admin"],
+            "view_as": view_ctx["view_as"],
+            "effective_is_member": view_ctx["effective_is_member"],
+            "is_admin": view_ctx["effective_is_admin"],
+            "tab": tab,
+            "pending_photos": pending_photos,
+            "photos": audit_photos,
+            "patterns": patterns,
+            "filter_customer_id": customer_id if customer_id is not None else "",
+            "selected_pattern_id": str(pattern_id) if pattern_id else "",
+            "selected_visibility": visibility.value if visibility else "",
+            "selected_photo_kind": photo_kind.value if photo_kind else "",
+        },
+    )
