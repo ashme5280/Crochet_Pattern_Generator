@@ -13,6 +13,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const tutorialsList = document.getElementById("admin-tutorials-list");
   const addTutorialBtn = document.getElementById("admin-add-tutorial-btn");
   const initialDataEl = document.getElementById("admin-initial-data");
+  const noteEditor = document.getElementById("admin-note-editor");
+  const noteHidden = document.getElementById("admin-note-hidden");
 
   if (!modal || !form || !openBtn) return;
 
@@ -342,7 +344,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (e.target.closest(".js-move-tutorial-up") && row.previousElementSibling) {
       row.parentNode.insertBefore(row, row.previousElementSibling);
     } else if (e.target.closest(".js-move-tutorial-down") && row.nextElementSibling) {
-      row.parentNode.insertBefore(row, row.nextElementSibling);
+      row.parentNode.insertBefore(row, row.nextElementSibling.nextSibling);
     }
   });
 
@@ -465,21 +467,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (Object.prototype.hasOwnProperty.call(data, "pattern_note")) {
+      const nextNote = data.pattern_note || "";
       const noteEl = document.querySelector("[data-pattern-note]");
-      if (noteEl && data.pattern_note) {
-        noteEl.textContent = data.pattern_note;
+      if (noteEl && nextNote) {
+        noteEl.innerHTML = nextNote;
       }
+      if (noteEditor) noteEditor.innerHTML = nextNote;
+      if (noteHidden) noteHidden.value = nextNote;
     }
 
     if (Array.isArray(data.colors)) {
       initialState.colors = data.colors;
       data.colors.forEach((c) => {
         if (!c.name) return;
+        const nextBg = /^#[0-9a-fA-F]{6}$/.test(String(c.bg_hex || ""))
+          ? c.bg_hex.toLowerCase()
+          : null;
+        if (!nextBg) return;
+        const nextFg = /^#[0-9a-fA-F]{6}$/.test(String(c.text_hex || ""))
+          ? c.text_hex.toLowerCase()
+          : computeContrastTextHex(nextBg);
+
         const nextLabel = c.label || c.name;
         const normKey = normalizeKey(c.name);
         const lowerKey = normKey.toLowerCase();
-        const nextBg = normalizeHex(c.bg_hex, "#e5e7eb");
-        const nextFg = c.text_hex || computeContrastTextHex(nextBg);
 
         document.querySelectorAll(".color-pill[data-color-key]").forEach((pill) => {
           if (normalizeKey(pill.dataset.colorKey).toLowerCase() !== lowerKey) return;
@@ -633,6 +644,10 @@ document.addEventListener("DOMContentLoaded", () => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!patternId) return;
+
+    if (noteEditor && noteHidden) {
+      noteHidden.value = noteEditor.innerHTML;
+    }
 
     const formData = new FormData(form);
     const title = String(formData.get("title") || "").trim();

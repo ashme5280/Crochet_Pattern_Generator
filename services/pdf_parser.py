@@ -143,6 +143,44 @@ _COLOR_TYPO_MAP: dict[str, str] = {
 }
 
 
+def _relative_luminance(hex_color: str) -> float:
+    clean = (hex_color or "").strip().lstrip("#")
+    if len(clean) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", clean):
+        return 1.0
+
+    def _channel(idx: int) -> float:
+        c = int(clean[idx : idx + 2], 16) / 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = _channel(0), _channel(2), _channel(4)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _pick_darkest_color_name(colors: list[ColorSpec]) -> str | None:
+    candidates = [c for c in colors if c.name and c.bg_hex]
+    if not candidates:
+        return None
+    darkest = min(candidates, key=lambda c: _relative_luminance(c.bg_hex))
+    return darkest.name
+
+
+def _populate_missing_foundation_color(
+    sections: list[SectionAST],
+    colors: list[ColorSpec],
+) -> None:
+    darkest_name = _pick_darkest_color_name(colors)
+    if not darkest_name:
+        return
+
+    for sec in sections:
+        for row in sec.rows:
+            if row.row_label.strip().lower() != "foundation":
+                continue
+            for tok in row.tokens:
+                if isinstance(tok, StitchToken) and tok.code == CanonicalStitchCode.CH and not tok.color:
+                    tok.color = darkest_name
+
+
 def _extract_unique_row_colors(sections: list[SectionAST]) -> list[str]:
     seen: list[str] = []
     seen_lower: set[str] = set()
@@ -200,19 +238,16 @@ def _ensure_tapestry_defaults_and_colors(
 
 # --- Tapestry Regexes & Line Cleaners ---
 
-# Matches row headers like: "Row 1:", "← Row 2:", "-> Row 103:"
 _TAPESTRY_ROW_HEADER_RE = re.compile(
     r"(?:^|\n)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
     re.IGNORECASE,
 )
 
-# Matches bracketed repeat groups: "[1 Lt Green, 2 Neon] 2 times" or "[1 Lt Green, 2 Neon] x 2"
 _REPEAT_BLOCK_RE = re.compile(
     r"\[\s*(?P<inner>[^\]]+?)\s*\]\s*(?:(?P<times_a>\d+)\s*times?|(?:x|×|\*)\s*(?P<times_b>\d+))",
     re.IGNORECASE,
 )
 
-# Matches optional count + optional stitch + color name + optional trailing stitch qualifier
 _SINGLE_COLOR_RUN_RE = re.compile(
     r"^(?:(?P<count>\d+)\s*)?(?:(?P<stitch>sc|hdc|dc|tr|sl\s*st)\s+)?(?P<color>[A-Za-z][A-Za-z0-9\s\-/]*?)(?:\s*\((?P<qualifier>(?:blo|flo|tbl)(?:\s+(?:sc|hdc|dc|tr))?|(?:sc|hdc|dc|tr))\))?[.;]*$",
     re.IGNORECASE,
@@ -223,23 +258,18 @@ _TRAILING_QUALIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Matches foundation lines like:
-# "330 stitches Foundation Row in Black", "325 Foundation Chain", "MAKE 325 FOUNDATION STITCHES"
 _FOUNDATION_RE = re.compile(
     r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^\n,.]+))?",
     re.IGNORECASE,
 )
 
-# Matches overall dimensions like "325 sts x 120 rows" if no foundation line is present
 _GRID_DIMENSIONS_RE = re.compile(
     r"(\d+)\s*sts\s*(?:x|×)\s*(\d+)\s*rows",
     re.IGNORECASE,
 )
 
-# Matches empty fill-in lines like "Black =" or "Dark Gray =   " on blank customizer pages
 _EMPTY_FILLIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9\s/-]{1,30}=\s*$")
 
-# Strip repeating section/page headers, page numbers, checkboxes, and empty form lines
 _NOISE_LINE_RE = re.compile(
     r"^(?:[☐☑✓\s]+|ashme|5280|52\.80|Skulls\s*&\s*Snake|Page|of)$",
     re.IGNORECASE,
@@ -250,7 +280,6 @@ _PAGE_FOOTER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Color-option / prose swap blocks and sentences
 _COLOR_SWAP_PROSE_RE = re.compile(
     r"(?:^|\n)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?\b.*?(?=(?:\n\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
     re.IGNORECASE | re.DOTALL,
@@ -396,11 +425,9 @@ def _parse_tapestry_row_body(
     Convert a multi-page merged tapestry row string into StitchToken and RepeatToken objects.
     Handles both explicit counts ('11 Dark Gray') and bare single-stitch runs ('Dark Gray', 'Blue').
     """
-    # Strip trailing "Total: 6847 Dark Gray, ..." footer if present on the final row
     body_text = re.split(r"(?:^|\n)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
     body_text = _strip_pdf_noise_and_empty_forms(body_text)
 
-    # Remove multi-line or inline page footers ("Page 6 of 21", "Page\nof\n6\n21") anywhere in the text
     body_text = re.sub(
         r"\bPage\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)\b",
         " ",
@@ -414,10 +441,8 @@ def _parse_tapestry_row_body(
         explicit_count = int(count_match.group(1))
         body_text = body_text[: count_match.start()]
 
-    # Join lines across wraps & page breaks so wrapped names like "1\nWhite" become "1 White"
     normalized = re.sub(r"\s+", " ", body_text).replace(" ,", ",").strip()
 
-    # Expand bracketed repeat groups into flat segments or RepeatTokens
     tokens: list[InstructionToken] = []
     pos = 0
     segments: list[tuple[bool, Any]] = []
@@ -436,7 +461,6 @@ def _parse_tapestry_row_body(
 
     def _parse_comma_runs(chunk: str, is_final_chunk: bool = False) -> list[StitchToken]:
         out: list[StitchToken] = []
-        # Split if a period separates two rows where a Row header was omitted (e.g. "123 Black. Brown")
         chunk = re.sub(r"\.\s+(?=(?:\d+\s*)?[A-Za-z])", ", __ROW_BREAK__ ", chunk)
         parts = [p.strip() for p in chunk.split(",") if p.strip()]
         for i, part in enumerate(parts):
@@ -444,7 +468,6 @@ def _parse_tapestry_row_body(
                 part = part.replace("__ROW_BREAK__", "", 1).strip()
             m = _SINGLE_COLOR_RUN_RE.match(part)
             if not m:
-                # Handle typo where the final token of a row is a bare count (e.g. "... 1 Orange, 1")
                 if is_final_chunk and i == len(parts) - 1 and re.fullmatch(r"\d+[.;]*", part):
                     count_val = int(re.sub(r"\D", "", part))
                     target_for_row = explicit_count or expected_row_stitches
@@ -503,7 +526,6 @@ def _parse_tapestry_row_body(
         else:
             tokens.extend(_parse_comma_runs(payload, is_final_chunk=is_last_segment))
 
-    # Verify total stitch math for this row
     target_total = explicit_count or expected_row_stitches
     parsed_total = sum(
         (tok.times * sum(s.count for s in tok.sequence))
@@ -583,7 +605,6 @@ def _parse_tapestry_sections(
         body_end = row_matches[idx + 1].start() if idx + 1 < len(row_matches) else len(cleaned_text)
         raw_body = _strip_pdf_noise_and_empty_forms(cleaned_text[body_start:body_end])
 
-        # Split if the PDF omitted a "Row X:" label after a row-ending period (e.g. "123 Black.\nBrown, ...")
         sub_bodies = [
             b.strip()
             for b in re.split(r"\.\s+(?=(?:\d+\s*)?[A-Za-z][A-Za-z0-9\s\-/]*,)", raw_body)
@@ -613,6 +634,32 @@ def _parse_tapestry_sections(
                 )
             )
             next_db_row_num += 1
+
+    if not has_foundation and rows:
+        counts = [r.expected_stitch_count for r in rows if r.expected_stitch_count]
+        fallback_count = (
+            max(set(counts), key=counts.count)
+            if counts
+            else (inferred_row_total or rows[0].expected_stitch_count)
+        )
+        if fallback_count and fallback_count > 0:
+            foundation_row = RowAST(
+                row_number=1,
+                row_label="Foundation",
+                tokens=[
+                    StitchToken(
+                        code=CanonicalStitchCode.CH,
+                        count=fallback_count,
+                        loop=LoopType.BOTH,
+                        color=None,
+                    )
+                ],
+                expected_stitch_count=fallback_count,
+                directional_side="RS",
+            )
+            rows = [foundation_row, *rows]
+            for i, r in enumerate(rows, start=1):
+                r.row_number = i
 
     section = SectionAST(
         name="Graphgan Panel",
@@ -703,6 +750,7 @@ async def parse_pattern_to_ast(
 
             _apply_palette_display_names(sections, meta.colors)
             default_st, note, final_colors = _ensure_tapestry_defaults_and_colors(sections, meta)
+            _populate_missing_foundation_color(sections, final_colors)
 
             return ParsedPatternDocument(
                 title=meta.title,

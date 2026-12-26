@@ -126,12 +126,16 @@
   {% include "partials/pattern_view/_hero.html" %}
   {% include "partials/pattern_view/_supplies_palette.html" %}
 
-  {# Top Global Stitch Callout Box #}
+  {# Top Global Instructions Callout Box (matches Video Tutorials styling) #}
   {% set shown_note = effective_pattern_note if effective_pattern_note is defined else pattern.pattern_note %}
   {% if shown_note or pattern.default_stitch %}
-    <div class="pattern-note">
-      <strong>Pattern Note:</strong>
-      <span data-pattern-note>{{ shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".") }}</span>
+    <div class="gauge-details video-tutorials-details" style="margin: 1rem 0;">
+      <div class="gauge-summary" style="cursor: default;">
+        INSTRUCTIONS
+      </div>
+      <div class="gauge-box" data-pattern-note style="line-height: 1.55;">
+        {{ (shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".")) | safe }}
+      </div>
     </div>
   {% endif %}
 
@@ -188,43 +192,3 @@
   <script src="{{ url_for('static', path='js/pattern_filters.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_photos.js') }}" defer></script>
-  <script src="{{ url_for('static', path='js/pattern_lightbox.js') }}" defer></script>
-  <script src="{{ url_for('static', path='js/pattern_tutorials.js') }}" defer></script>
-  <script src="{{ url_for('static', path='js/pattern_admin_media.js') }}" defer></script>
-  <script src="{{ url_for('static', path='js/pattern_photo_form.js') }}" defer></script>
-  {% if real_admin %}
-    <script src="{{ url_for('static', path='js/pattern_admin_qa.js') }}" defer></script>
-    <script>
-      (() => {
-        const initDrawer = () => {
-          const openBtn = document.getElementById("open-admin-links-drawer");
-          const closeBtn = document.getElementById("close-admin-links-drawer");
-          const panel = document.getElementById("admin-links-drawer-panel");
-          const backdrop = document.getElementById("admin-links-backdrop");
-          if (!openBtn || !panel || openBtn.dataset.drawerBound) return;
-          openBtn.dataset.drawerBound = "true";
-
-          const setOpen = (isOpen) => {
-            panel.hidden = !isOpen;
-            if (backdrop) backdrop.hidden = !isOpen;
-            openBtn.setAttribute("aria-expanded", String(isOpen));
-          };
-
-          openBtn.addEventListener("click", () => setOpen(panel.hidden));
-          closeBtn?.addEventListener("click", () => setOpen(false));
-          backdrop?.addEventListener("click", () => setOpen(false));
-          document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape" && !panel.hidden) setOpen(false);
-          });
-        };
-
-        if (document.readyState === "loading") {
-          document.addEventListener("DOMContentLoaded", initDrawer, { once: true });
-        } else {
-          initDrawer();
-        }
-      })();
-    </script>
-  {% endif %}
-</body>
-</html>

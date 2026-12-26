@@ -1,399 +1,438 @@
 <div class="card">
-    <!-- Additional Pattern Photos (Above Supplies List) -->
-    <section id="pattern-additional-photos"
-             style="margin-bottom:1.25rem; padding-bottom:1rem; border-bottom:1px solid #e5e7eb;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
-        <strong>More Pattern Photos</strong>
+  <!-- Additional Pattern Photos (Above Supplies List) -->
+  <section id="pattern-additional-photos"
+           style="margin-bottom:1.25rem; padding-bottom:1rem; border-bottom:1px solid #e5e7eb;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+      <strong>More Pattern Photos</strong>
 
-        {% if is_admin %}
-          <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-            <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
-              + Upload Photo
-              <input type="file"
-                     id="gallery-photo-file"
-                     accept="image/*"
-                     style="display:none;"
-                     onchange="uploadPatternMedia('gallery')" />
-            </label>
+      {% if is_admin %}
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+          <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
+            + Upload Photo
+            <input type="file"
+                   id="gallery-photo-file"
+                   accept="image/*"
+                   style="display:none;"
+                   onchange="uploadPatternMedia('gallery')" />
+          </label>
+          <button type="button"
+                  class="toolbar-btn secondary"
+                  onclick="openCustomerGalleryPicker('gallery')">
+            + Choose from Customer Gallery
+          </button>
+        </div>
+      {% endif %}
+    </div>
+
+    <div id="pattern-gallery-strip" data-lightbox-group="extra" style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+      {% for item in pattern_gallery_photos %}
+        <div class="pattern-extra-thumb"
+             data-storage-key="{{ item.storage_key }}"
+             style="position:relative; width:108px; height:108px;">
+          <img src="{{ item.image_url }}"
+               alt="Additional pattern photo"
+               style="width:100%; height:100%; object-fit:cover; border-radius:8px; border:1px solid #e5e7eb;" />
+          {% if is_admin %}
             <button type="button"
-                    class="toolbar-btn secondary"
-                    onclick="openCustomerGalleryPicker('gallery')">
-              + Choose from Customer Gallery
+                    title="Remove photo"
+                    onclick="removeGalleryPhoto('{{ item.storage_key | e }}')"
+                    style="position:absolute; top:4px; right:4px; background:rgba(17,24,39,0.78); color:#fff; border:none; border-radius:999px; width:22px; height:22px; font-size:12px; line-height:1; cursor:pointer; padding:0;">
+              &times;
+            </button>
+          {% endif %}
+        </div>
+      {% else %}
+        <span id="no-extra-photos-msg" class="meta">No additional photos added yet.</span>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% set active_supplies = effective_supplies if (effective_supplies is defined and effective_supplies is not none) else pattern.supplies %}
+  <h2>Supplies List</h2>
+  <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+    {% for s in active_supplies %}
+      <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
+        {% if s.item_type == "yarn" %}
+          {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+          {% if c or s.pill_color %}
+            {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
+            {% set supply_base_label = (c.label or c.name) if c else s.pill_color %}
+            {% set supply_default_bg = c.bg_hex if c else '#e5e7eb' %}
+            {% set supply_default_text = c.text_hex if c else '#111827' %}
+            <span class="color-pill"
+                  data-color-key="{{ supply_color_key }}"
+                  data-color-pill="{{ c.name if c else s.pill_color }}"
+                  data-base-label="{{ supply_base_label }}"
+                  data-default-bg="{{ supply_default_bg }}"
+                  data-default-text="{{ supply_default_text }}"
+                  style="cursor: default; transform: none; box-shadow: none; background-color: {{ supply_default_bg }}; color: {{ supply_default_text }};">
+              {{ supply_base_label }}
+            </span>
+          {% endif %}
+          <strong>{{ s.name }}</strong>
+          {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
+          {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
+          {% set qty_val = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else s.quantity %}
+          {% if qty_val is not none %}
+            <span>— <strong>{{ "%g"|format(qty_val) }}</strong> {{ s.unit or "skeins" }}</span>
+          {% endif %}
+
+        {% elif s.item_type == "hook" %}
+          <strong>Crochet Hook</strong>
+          {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
+          {% if qty is not none %}
+            <span>— <strong>{{ "%g"|format(qty) }} {{ s.unit or "mm" }}</strong></span>
+          {% endif %}
+
+        {% else %}
+          <strong>{{ s.name }}</strong>
+          {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
+          {% if qty is not none %}
+            <span>— {{ "%g"|format(qty) }} {{ s.unit or "" }}</span>
+          {% endif %}
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+
+  {% if active_colors %}
+    <details class="palette-details" id="palette-editor-details">
+      <summary class="gauge-summary">
+        <span class="gauge-arrow">▶</span>
+        Customize Yarn Palette &amp; Pill Colors
+      </summary>
+      <div class="gauge-box">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <p class="gauge-hint" style="margin: 0;">
+            Edit your own pill labels, swap yarn shades, or test hex colors—updates apply to your view live.
+          </p>
+          <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+            {% if can_import_yarn_api %}
+              <button type="button" class="toolbar-btn secondary" onclick="openPaletteImportModal()">
+                Import from Yarn API
+              </button>
+            {% endif %}
+            <button type="button" class="toolbar-btn secondary" onclick="resetMyPaletteLabels()">
+              Reset My Labels
+            </button>
+            <button type="button" class="toolbar-btn secondary" onclick="resetCustomPalette()">
+              Reset Palette
             </button>
           </div>
-        {% endif %}
-      </div>
+        </div>
 
-      <div id="pattern-gallery-strip" data-lightbox-group="extra" style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-        {% for item in pattern_gallery_photos %}
-          <div class="pattern-extra-thumb"
-               data-storage-key="{{ item.storage_key }}"
-               style="position:relative; width:108px; height:108px;">
-            <img src="{{ item.image_url }}"
-                 alt="Additional pattern photo"
-                 style="width:100%; height:100%; object-fit:cover; border-radius:8px; border:1px solid #e5e7eb;" />
-            {% if is_admin %}
-              <button type="button"
-                      title="Remove photo"
-                      onclick="removeGalleryPhoto('{{ item.storage_key | e }}')"
-                      style="position:absolute; top:4px; right:4px; background:rgba(17,24,39,0.78); color:#fff; border:none; border-radius:999px; width:22px; height:22px; font-size:12px; line-height:1; cursor:pointer; padding:0;">
-                &times;
-              </button>
-            {% endif %}
-          </div>
-        {% else %}
-          <span id="no-extra-photos-msg" class="meta">No additional photos added yet.</span>
-        {% endfor %}
-      </div>
-    </section>
-
-    {% set active_supplies = effective_supplies if (effective_supplies is defined and effective_supplies is not none) else pattern.supplies %}
-    <h2>Supplies List</h2>
-    <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
-      {% for s in active_supplies %}
-        <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
-          {% if s.item_type == "yarn" %}
-            {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
-            {% if c or s.pill_color %}
-              {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
-              {% set supply_base_label = (c.label or c.name) if c else s.pill_color %}
-              {% set supply_default_bg = c.bg_hex if c else '#e5e7eb' %}
-              {% set supply_default_text = c.text_hex if c else '#111827' %}
-              <span class="color-pill"
-                    data-color-key="{{ supply_color_key }}"
-                    data-color-pill="{{ c.name if c else s.pill_color }}"
-                    data-base-label="{{ supply_base_label }}"
-                    data-default-bg="{{ supply_default_bg }}"
-                    data-default-text="{{ supply_default_text }}"
-                    style="cursor: default; transform: none; box-shadow: none; background-color: {{ supply_default_bg }}; color: {{ supply_default_text }};">
-                {{ supply_base_label }}
-              </span>
-            {% endif %}
-            <strong>{{ s.name }}</strong>
-            {% if s.color_code %}<span>({{ s.color_code }})</span>{% endif %}
-            {% if s.yarn_weight %}<span style="color: #6b7280; font-size: 0.88rem;">[{{ s.yarn_weight }}]</span>{% endif %}
-            {% set qty_val = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else s.quantity %}
-            {% if qty_val is not none %}
-              <span>— <strong>{{ "%g"|format(qty_val) }}</strong> {{ s.unit or "skeins" }}</span>
-            {% endif %}
-
-          {% elif s.item_type == "hook" %}
-            <strong>Crochet Hook</strong>
-            {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
-            {% if qty is not none %}
-              <span>— <strong>{{ "%g"|format(qty) }} {{ s.unit or "mm" }}</strong></span>
-            {% endif %}
-
-          {% else %}
-            <strong>{{ s.name }}</strong>
-            {% set qty = s.scaled_quantity if (s.scaled_quantity is defined and s.scaled_quantity is not none) else (s.quantity if (s.quantity is defined and s.quantity is not none) else None) %}
-            {% if qty is not none %}
-              <span>— {{ "%g"|format(qty) }} {{ s.unit or "" }}</span>
-            {% endif %}
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-
-    {% if active_colors %}
-      <details class="palette-details" id="palette-editor-details">
-        <summary class="gauge-summary">
-          <span class="gauge-arrow">▶</span>
-          Customize Yarn Palette &amp; Pill Colors
-        </summary>
-        <div class="gauge-box">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-            <p class="gauge-hint" style="margin: 0;">
-              Edit your own pill labels, swap yarn shades, or test hex colors—updates apply to your view live.
-            </p>
-            <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
-              {% if can_import_yarn_api %}
-                <button type="button" class="toolbar-btn secondary" onclick="openPaletteImportModal()">
-                  Import from Yarn API
-                </button>
-              {% endif %}
-              <button type="button" class="toolbar-btn secondary" onclick="resetMyPaletteLabels()">
-                Reset My Labels
-              </button>
-              <button type="button" class="toolbar-btn secondary" onclick="resetCustomPalette()">
-                Reset Palette
-              </button>
-            </div>
-          </div>
-
-          <div class="palette-grid">
-            {% for c in active_colors %}
-              {% set slot_key = c.name.lower() %}
-              {% set default_label = c.label or c.name %}
-              <div class="palette-item" data-palette-slot="{{ slot_key }}">
-                <div class="palette-item-info" style="flex-direction: column; align-items: flex-start; gap: 0.35rem; width: 100%;">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; width: 100%; min-width: 0;">
-                    <span class="color-pill"
-                          data-color-key="{{ slot_key }}"
-                          data-color-pill="{{ c.name }}"
-                          data-base-label="{{ default_label }}"
-                          data-default-bg="{{ c.bg_hex }}"
-                          data-default-text="{{ c.text_hex }}"
-                          style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
-                      {{ default_label }}
-                    </span>
-                    <span class="palette-yarn-meta"
-                          data-yarn-meta-for="{{ slot_key }}"
-                          style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                      {% if c.yarn_snapshot is defined and c.yarn_snapshot %}
-                        {{ c.yarn_snapshot.brand }} — {{ c.yarn_snapshot.colorway }}
-                      {% elif c.display_name and c.display_name.lower() != c.name.lower() %}
-                        {{ c.display_name }}
-                      {% else %}
-                        Custom Hex
-                      {% endif %}
-                    </span>
-                  </div>
-
-                  <div style="display: flex; align-items: center; gap: 0.35rem; width: 100%;">
-                    <input type="text"
-                           class="palette-label-input"
-                           maxlength="32"
-                           data-color-key="{{ slot_key }}"
-                           data-default-label="{{ default_label }}"
-                           value="{{ default_label }}"
-                           placeholder="My pill label..."
-                           aria-label="Custom label for {{ c.name }}"
-                           style="flex: 1; min-width: 110px; padding: 0.25rem 0.45rem; font-size: 0.8rem;"
-                           oninput="updateMyColorLabel(this.dataset.colorKey, this.value)" />
-                    <button type="button"
-                            class="toolbar-btn secondary"
-                            style="padding: 0.22rem 0.45rem; font-size: 0.74rem;"
-                            title="Reset personal label for {{ c.name }}"
-                            onclick="resetMyColorLabel('{{ slot_key | e }}')">
-                      Reset
-                    </button>
-                  </div>
+        <div class="palette-grid">
+          {% for c in active_colors %}
+            {% set slot_key = c.name.lower() %}
+            {% set default_label = c.label or c.name %}
+            <div class="palette-item" data-palette-slot="{{ slot_key }}">
+              <div class="palette-item-info" style="flex-direction: column; align-items: flex-start; gap: 0.35rem; width: 100%;">
+                <div style="display: flex; align-items: center; gap: 0.45rem; width: 100%; min-width: 0;">
+                  <span class="color-pill"
+                        data-color-key="{{ slot_key }}"
+                        data-color-pill="{{ c.name }}"
+                        data-base-label="{{ default_label }}"
+                        data-default-bg="{{ c.bg_hex }}"
+                        data-default-text="{{ c.text_hex }}"
+                        style="cursor: default; transform: none; box-shadow: none; background-color: {{ c.bg_hex }}; color: {{ c.text_hex }};">
+                    {{ default_label }}
+                  </span>
+                  <span class="palette-yarn-meta"
+                        data-yarn-meta-for="{{ slot_key }}"
+                        style="font-size: 0.8rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    {% if c.yarn_snapshot is defined and c.yarn_snapshot %}
+                      {{ c.yarn_snapshot.brand }} — {{ c.yarn_snapshot.colorway }}
+                    {% elif c.display_name and c.display_name.lower() != c.name.lower() %}
+                      {{ c.display_name }}
+                    {% else %}
+                      Custom Hex
+                    {% endif %}
+                  </span>
                 </div>
 
-                <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 0.35rem; width: 100%;">
+                  <input type="text"
+                         class="palette-label-input"
+                         maxlength="32"
+                         data-color-key="{{ slot_key }}"
+                         data-default-label="{{ default_label }}"
+                         value="{{ default_label }}"
+                         placeholder="My pill label..."
+                         aria-label="Custom label for {{ c.name }}"
+                         style="flex: 1; min-width: 110px; padding: 0.25rem 0.45rem; font-size: 0.8rem;"
+                         oninput="updateMyColorLabel(this.dataset.colorKey, this.value)" />
                   <button type="button"
                           class="toolbar-btn secondary"
-                          style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
-                          data-action="pick-yarn"
-                          data-color-key="{{ slot_key }}"
-                          data-color-label="{{ default_label }}"
-                          onclick="openYarnPicker(this.dataset.colorKey, this.dataset.colorLabel)">
-                    Change Yarn
+                          style="padding: 0.22rem 0.45rem; font-size: 0.74rem;"
+                          title="Reset personal label for {{ c.name }}"
+                          onclick="resetMyColorLabel('{{ slot_key | e }}')">
+                    Reset
                   </button>
-                  <input type="color"
-                         class="palette-color-input"
-                         data-color-key="{{ slot_key }}"
-                         data-default-bg="{{ c.bg_hex }}"
-                         data-default-text="{{ c.text_hex }}"
-                         value="{{ c.bg_hex }}"
-                         title="Custom hex fallback for {{ c.name }}"
-                         oninput="updateColorShade(this.dataset.colorKey, this.value)" />
                 </div>
               </div>
-            {% endfor %}
-          </div>
-        </div>
-      </details>
 
-      {% set admin_tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
-
-      {% if real_admin and current_view_as == "admin" %}
-        <div class="admin-toolbar" style="margin: 1rem 0; display: flex; gap: 0.5rem; align-items: center;">
-          <button type="button" id="open-admin-edit-btn" class="btn btn-secondary">
-            Edit Pattern Details (Admin)
-          </button>
-          <span id="admin-save-status" style="font-size: 0.875rem; color: #4b5563;"></span>
-        </div>
-
-        <dialog id="admin-pattern-modal" style="max-width: 720px; width: 95%; border-radius: 10px; padding: 1.5rem; border: 1px solid #d1d5db;">
-          <form id="admin-pattern-form" method="dialog" data-pattern-id="{{ pattern_id }}">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-              <h2 style="margin: 0; font-size: 1.25rem;">Edit Pattern Details (Applies to All Viewers)</h2>
-              <button type="button" id="close-admin-edit-btn" aria-label="Close">✕</button>
-            </div>
-
-            <div style="display: grid; gap: 0.75rem; margin-bottom: 1rem;">
-              <label>
-                <strong>Title</strong>
-                <input type="text" name="title" value="{{ effective_title }}" required style="width: 100%; padding: 0.45rem;" />
-              </label>
-
-              <label>
-                <strong>Designer</strong>
-                <input type="text" name="designer" value="{{ effective_designer }}" style="width: 100%; padding: 0.45rem;" />
-              </label>
-
-              <label>
-                <strong>Pattern Note</strong>
-                <textarea name="pattern_note" rows="4" style="width: 100%; padding: 0.45rem;">{{ effective_pattern_note }}</textarea>
-              </label>
-            </div>
-
-            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
-              <legend><strong>Color Label Pills (Global Default for Everyone)</strong></legend>
-              <div id="admin-color-pills-list" style="display: grid; gap: 0.5rem;"></div>
-              <script>
-                (function () {
-                  const listEl = document.getElementById("admin-color-pills-list");
-                  const dataEl = document.getElementById("admin-initial-data");
-                  if (!listEl || !dataEl || listEl.dataset.hexEnhanced === "1") return;
-                  listEl.dataset.hexEnhanced = "1";
-
-                  function contrastHex(hex) {
-                    const clean = (hex || "").trim().replace("#", "");
-                    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#ffffff";
-                    const r = parseInt(clean.slice(0, 2), 16) / 255;
-                    const g = parseInt(clean.slice(2, 4), 16) / 255;
-                    const b = parseInt(clean.slice(4, 6), 16) / 255;
-                    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.55 ? "#111827" : "#ffffff";
-                  }
-
-                  function enhanceRows() {
-                    let initial = {};
-                    try { initial = JSON.parse(dataEl.textContent || "{}"); } catch (_) {}
-                    const byKey = {};
-                    (initial.colors || []).forEach((c) => {
-                      if (c && c.name) byKey[String(c.name).toLowerCase()] = c;
-                    });
-
-                    listEl.querySelectorAll(":scope > div").forEach((row) => {
-                      if (row.querySelector(".admin-pill-hex-picker")) return;
-                      const textInput = row.querySelector('input[type="text"]');
-                      const pill = row.querySelector(".color-pill, span");
-                      const key = (
-                        row.dataset.colorKey ||
-                        textInput?.dataset?.colorKey ||
-                        pill?.dataset?.colorKey ||
-                        textInput?.value ||
-                        ""
-                      ).trim().toLowerCase();
-                      const meta = byKey[key] || {};
-                      const currentBg = /^#[0-9a-fA-F]{6}$/.test(meta.bg_hex || "")
-                        ? meta.bg_hex.toLowerCase()
-                        : "#6b7280";
-
-                      const picker = document.createElement("input");
-                      picker.type = "color";
-                      picker.className = "admin-pill-hex-picker";
-                      picker.value = currentBg;
-                      picker.dataset.colorKey = key;
-                      picker.title = `Global hex color for ${key}`;
-                      picker.style.cssText = "width:36px; height:32px; padding:0; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer; flex-shrink:0;";
-
-                      const hexText = document.createElement("input");
-                      hexText.type = "text";
-                      hexText.className = "admin-pill-hex-text";
-                      hexText.value = currentBg;
-                      hexText.maxLength = 7;
-                      hexText.dataset.colorKey = key;
-                      hexText.ariaLabel = `Global hex code for ${key}`;
-                      hexText.style.cssText = "width:82px; padding:0.3rem 0.45rem; font-family:monospace; font-size:0.85rem;";
-
-                      const resetBtn = document.createElement("button");
-                      resetBtn.type = "button";
-                      resetBtn.className = "toolbar-btn secondary";
-                      resetBtn.textContent = "Reset Hex";
-                      resetBtn.style.cssText = "padding:0.25rem 0.5rem; font-size:0.78rem;";
-
-                      const applyHex = (hex) => {
-                        if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
-                        const norm = hex.toLowerCase();
-                        picker.value = norm;
-                        hexText.value = norm;
-                        if (pill) {
-                          pill.style.backgroundColor = norm;
-                          pill.style.color = contrastHex(norm);
-                        }
-                      };
-
-                      picker.addEventListener("input", () => applyHex(picker.value));
-                      hexText.addEventListener("input", () => {
-                        const v = hexText.value.trim();
-                        if (/^#[0-9a-fA-F]{6}$/.test(v)) applyHex(v);
-                      });
-                      resetBtn.addEventListener("click", () => applyHex(currentBg));
-
-                      row.appendChild(picker);
-                      row.appendChild(hexText);
-                      row.appendChild(resetBtn);
-                    });
-                  }
-
-                  const observer = new MutationObserver(enhanceRows);
-                  observer.observe(listEl, { childList: true, subtree: true });
-                  enhanceRows();
-                })();
-              </script>
-            </fieldset>
-
-            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
-              <legend><strong>Supplies List</strong></legend>
-              <div id="admin-supplies-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
-              <button type="button" id="admin-add-supply-btn">+ Add Supply Item</button>
-            </fieldset>
-
-            <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
-              <legend><strong>Video Tutorials (YouTube Links)</strong></legend>
-              <div id="admin-tutorials-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
-              <button type="button" id="admin-add-tutorial-btn">+ Add YouTube Video</button>
-            </fieldset>
-
-            <div style="display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 1.25rem;">
-              <button type="button" id="admin-clear-overrides-btn" style="color: #991b1b;">
-                Reset All Overrides to Parsed
-              </button>
-              <div style="display: flex; gap: 0.5rem;">
-                <button type="button" id="cancel-admin-edit-btn">Cancel</button>
-                <button type="submit" id="save-admin-edit-btn">Save Changes for Everyone</button>
+              <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+                <button type="button"
+                        class="toolbar-btn secondary"
+                        style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
+                        data-action="pick-yarn"
+                        data-color-key="{{ slot_key }}"
+                        data-color-label="{{ default_label }}"
+                        onclick="openYarnPicker(this.dataset.colorKey, this.dataset.colorLabel)">
+                  Change Yarn
+                </button>
+                <input type="color"
+                       class="palette-color-input"
+                       data-color-key="{{ slot_key }}"
+                       data-default-bg="{{ c.bg_hex }}"
+                       data-default-text="{{ c.text_hex }}"
+                       value="{{ c.bg_hex }}"
+                       title="Custom hex fallback for {{ c.name }}"
+                       oninput="updateColorShade(this.dataset.colorKey, this.value)" />
               </div>
             </div>
-          </form>
-        </dialog>
+          {% endfor %}
+        </div>
+      </div>
+    </details>
 
-        <script id="admin-initial-data" type="application/json">
-          {{ {"colors": effective_colors, "supplies": effective_supplies, "tutorials": admin_tutorials} | tojson }}
-        </script>
-        <script src="{{ url_for('static', path='js/pattern_admin_edit.js') }}" defer></script>
-      {% endif %}
+    {% set admin_tutorials = effective_tutorials if (effective_tutorials is defined and effective_tutorials) else (pattern_tutorials if (pattern_tutorials is defined and pattern_tutorials) else []) %}
 
-      <details class="chart-details" id="chart-preview-details" ontoggle="if (this.open) { renderTapestryChart(); applySavedColorLabelsToDom(); }">
-        <summary class="gauge-summary">
-          <span class="gauge-arrow">▶</span>
-          Visual Tapestry Color Chart Preview
-        </summary>
-        <div class="gauge-box">
-          <div class="chart-toolbar">
-            <p class="gauge-hint" style="margin: 0;">
-              Rendered from your compiled rows &amp; custom palette. Click any cell to jump to that row.
-            </p>
-            <div style="display: flex; align-items: center; gap: 0.5rem;">
-              <label style="flex-direction: row; align-items: center; gap: 0.35rem; font-size: 0.82rem;">
-                Zoom
-                <select id="chart-zoom-select" onchange="renderTapestryChart()" style="padding: 0.25rem 0.45rem; font-size: 0.82rem;">
-                  <option value="2">2px</option>
-                  <option value="3" selected>3px</option>
-                  <option value="5">5px</option>
-                  <option value="8">8px</option>
-                </select>
-              </label>
-              <label class="toolbar-check" style="font-size: 0.82rem;">
-                <input type="checkbox" id="chart-gridlines" checked onchange="renderTapestryChart()" />
-                Gridlines
-              </label>
+    {% if real_admin and current_view_as == "admin" %}
+      <div class="admin-toolbar" style="margin: 1rem 0; display: flex; gap: 0.5rem; align-items: center;">
+        <button type="button" id="open-admin-edit-btn" class="btn btn-secondary">
+          Edit Pattern Details (Admin)
+        </button>
+        <span id="admin-save-status" style="font-size: 0.875rem; color: #4b5563;"></span>
+      </div>
+
+      <dialog id="admin-pattern-modal" style="max-width: 720px; width: 95%; border-radius: 10px; padding: 1.5rem; border: 1px solid #d1d5db;">
+        <form id="admin-pattern-form" method="dialog" data-pattern-id="{{ pattern_id }}">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h2 style="margin: 0; font-size: 1.25rem;">Edit Pattern Details (Applies to All Viewers)</h2>
+            <button type="button" id="close-admin-edit-btn" aria-label="Close">✕</button>
+          </div>
+
+          <div style="display: grid; gap: 0.75rem; margin-bottom: 1rem;">
+            <label>
+              <strong>Title</strong>
+              <input type="text" name="title" value="{{ effective_title }}" required style="width: 100%; padding: 0.45rem;" />
+            </label>
+
+            <label>
+              <strong>Designer</strong>
+              <input type="text" name="designer" value="{{ effective_designer }}" style="width: 100%; padding: 0.45rem;" />
+            </label>
+
+            <div>
+              <strong style="display: block; margin-bottom: 0.25rem;">INSTRUCTIONS</strong>
+              <div id="admin-note-toolbar" style="display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.35rem;">
+                <button type="button" class="toolbar-btn secondary" data-cmd="bold" title="Bold"><strong>B</strong></button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="italic" title="Italic"><em>I</em></button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="underline" title="Underline"><u>U</u></button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="insertUnorderedList" title="Bullet list">&bull; List</button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="createLink" title="Insert link">Link</button>
+                <button type="button" class="toolbar-btn secondary" data-cmd="removeFormat" title="Clear formatting">Clear</button>
+              </div>
+              <div id="admin-note-editor"
+                   contenteditable="true"
+                   style="min-height: 120px; max-height: 260px; overflow-y: auto; padding: 0.55rem 0.65rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 0.92rem; line-height: 1.45;">{{ effective_pattern_note | safe }}</div>
+              <textarea name="pattern_note" id="admin-note-hidden" rows="4" hidden>{{ effective_pattern_note }}</textarea>
+              <script>
+                (function () {
+                  const toolbar = document.getElementById("admin-note-toolbar");
+                  const editor = document.getElementById("admin-note-editor");
+                  const hidden = document.getElementById("admin-note-hidden");
+                  if (!toolbar || !editor || !hidden || editor.dataset.rteBound === "1") return;
+                  editor.dataset.rteBound = "1";
+
+                  const sync = () => { hidden.value = editor.innerHTML; };
+                  editor.addEventListener("input", sync);
+                  toolbar.addEventListener("click", (e) => {
+                    const btn = e.target.closest("button[data-cmd]");
+                    if (!btn) return;
+                    e.preventDefault();
+                    editor.focus();
+                    const cmd = btn.dataset.cmd;
+                    if (cmd === "createLink") {
+                      const url = window.prompt("Enter URL (https://...)");
+                      if (url) document.execCommand("createLink", false, url);
+                    } else {
+                      document.execCommand(cmd, false, null);
+                    }
+                    sync();
+                  });
+                  sync();
+                })();
+              </script>
             </div>
           </div>
 
-          <div id="chart-legend" style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.65rem 0;"></div>
+          <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+            <legend><strong>Color Label Pills (Global Default for Everyone)</strong></legend>
+            <div id="admin-color-pills-list" style="display: grid; gap: 0.5rem;"></div>
+            <script>
+              (function () {
+                const listEl = document.getElementById("admin-color-pills-list");
+                const dataEl = document.getElementById("admin-initial-data");
+                if (!listEl || !dataEl || listEl.dataset.hexEnhanced === "1") return;
+                listEl.dataset.hexEnhanced = "1";
 
-          <div class="chart-canvas-wrap">
-            <canvas id="tapestry-chart-canvas"></canvas>
+                function contrastHex(hex) {
+                  const clean = (hex || "").trim().replace("#", "");
+                  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#ffffff";
+                  const r = parseInt(clean.slice(0, 2), 16) / 255;
+                  const g = parseInt(clean.slice(2, 4), 16) / 255;
+                  const b = parseInt(clean.slice(4, 6), 16) / 255;
+                  return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.55 ? "#111827" : "#ffffff";
+                }
+
+                function enhanceRows() {
+                  let initial = {};
+                  try { initial = JSON.parse(dataEl.textContent || "{}"); } catch (_) {}
+                  const byKey = {};
+                  (initial.colors || []).forEach((c) => {
+                    if (c && c.name) byKey[String(c.name).toLowerCase()] = c;
+                  });
+
+                  listEl.querySelectorAll(":scope > div").forEach((row) => {
+                    if (row.querySelector(".admin-pill-hex-picker")) return;
+                    const textInput = row.querySelector('input[type="text"]');
+                    const pill = row.querySelector(".color-pill, span");
+                    const key = (
+                      row.dataset.colorKey ||
+                      textInput?.dataset?.colorKey ||
+                      pill?.dataset?.colorKey ||
+                      textInput?.value ||
+                      ""
+                    ).trim().toLowerCase();
+                    const meta = byKey[key] || {};
+                    const currentBg = /^#[0-9a-fA-F]{6}$/.test(meta.bg_hex || "")
+                      ? meta.bg_hex.toLowerCase()
+                      : "#6b7280";
+
+                    const picker = document.createElement("input");
+                    picker.type = "color";
+                    picker.className = "admin-pill-hex-picker";
+                    picker.value = currentBg;
+                    picker.dataset.colorKey = key;
+                    picker.title = `Global hex color for ${key}`;
+                    picker.style.cssText = "width:36px; height:32px; padding:0; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer; flex-shrink:0;";
+
+                    const hexText = document.createElement("input");
+                    hexText.type = "text";
+                    hexText.className = "admin-pill-hex-text";
+                    hexText.value = currentBg;
+                    hexText.maxLength = 7;
+                    hexText.dataset.colorKey = key;
+                    hexText.ariaLabel = `Global hex code for ${key}`;
+                    hexText.style.cssText = "width:82px; padding:0.3rem 0.45rem; font-family:monospace; font-size:0.85rem;";
+
+                    const resetBtn = document.createElement("button");
+                    resetBtn.type = "button";
+                    resetBtn.className = "toolbar-btn secondary";
+                    resetBtn.textContent = "Reset Hex";
+                    resetBtn.style.cssText = "padding:0.25rem 0.5rem; font-size:0.78rem;";
+
+                    const applyHex = (hex) => {
+                      if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+                      const norm = hex.toLowerCase();
+                      picker.value = norm;
+                      hexText.value = norm;
+                      if (pill) {
+                        pill.style.backgroundColor = norm;
+                        pill.style.color = contrastHex(norm);
+                      }
+                    };
+
+                    picker.addEventListener("input", () => applyHex(picker.value));
+                    hexText.addEventListener("input", () => {
+                      const v = hexText.value.trim();
+                      if (/^#[0-9a-fA-F]{6}$/.test(v)) applyHex(v);
+                    });
+                    resetBtn.addEventListener("click", () => applyHex(currentBg));
+
+                    row.appendChild(picker);
+                    row.appendChild(hexText);
+                    row.appendChild(resetBtn);
+                  });
+                }
+
+                const observer = new MutationObserver(enhanceRows);
+                observer.observe(listEl, { childList: true, subtree: true });
+                enhanceRows();
+              })();
+            </script>
+          </fieldset>
+
+          <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+            <legend><strong>Supplies List</strong></legend>
+            <div id="admin-supplies-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+            <button type="button" id="admin-add-supply-btn">+ Add Supply Item</button>
+          </fieldset>
+
+          <fieldset style="margin-bottom: 1rem; padding: 0.75rem; border: 1px solid #e5e7eb; border-radius: 6px;">
+            <legend><strong>Video Tutorials (YouTube Links)</strong></legend>
+            <div id="admin-tutorials-list" style="display: grid; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+            <button type="button" id="admin-add-tutorial-btn">+ Add YouTube Video</button>
+          </fieldset>
+
+          <div style="display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 1.25rem;">
+            <button type="button" id="admin-clear-overrides-btn" style="color: #991b1b;">
+              Reset All Overrides to Parsed
+            </button>
+            <div style="display: flex; gap: 0.5rem;">
+              <button type="button" id="cancel-admin-edit-btn">Cancel</button>
+              <button type="submit" id="save-admin-edit-btn">Save Changes for Everyone</button>
+            </div>
           </div>
+        </form>
+      </dialog>
 
-          <div id="chart-hover-readout" class="chart-hover-readout">
-            Hover over the chart to inspect row &amp; stitch details.
+      <script id="admin-initial-data" type="application/json">
+        {{ {"colors": effective_colors, "supplies": effective_supplies, "tutorials": admin_tutorials} | tojson }}
+      </script>
+      <script src="{{ url_for('static', path='js/pattern_admin_edit.js') }}" defer></script>
+    {% endif %}
+
+    <details class="chart-details" id="chart-preview-details" ontoggle="if (this.open) { renderTapestryChart(); applySavedColorLabelsToDom(); }">
+      <summary class="gauge-summary">
+        <span class="gauge-arrow">▶</span>
+        Visual Tapestry Color Chart Preview
+      </summary>
+      <div class="gauge-box">
+        <div class="chart-toolbar">
+          <p class="gauge-hint" style="margin: 0;">
+            Rendered from your compiled rows &amp; custom palette. Click any cell to jump to that row.
+          </p>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <label style="flex-direction: row; align-items: center; gap: 0.35rem; font-size: 0.82rem;">
+              Zoom
+              <select id="chart-zoom-select" onchange="renderTapestryChart()" style="padding: 0.25rem 0.45rem; font-size: 0.82rem;">
+                <option value="2">2px</option>
+                <option value="3" selected>3px</option>
+                <option value="5">5px</option>
+                <option value="8">8px</option>
+              </select>
+            </label>
+            <label class="toolbar-check" style="font-size: 0.82rem;">
+              <input type="checkbox" id="chart-gridlines" checked onchange="renderTapestryChart()" />
+              Gridlines
+            </label>
           </div>
         </div>
-      </details>
-    {% endif %}
-  </div>
+
+        <div id="chart-legend" style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.65rem 0;"></div>
+
+        <div class="chart-canvas-wrap">
+          <canvas id="tapestry-chart-canvas"></canvas>
+        </div>
+
+        <div id="chart-hover-readout" class="chart-hover-readout">
+          Hover over the chart to inspect row &amp; stitch details.
+        </div>
+      </div>
+    </details>
+  {% endif %}
+</div>
