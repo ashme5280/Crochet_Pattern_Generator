@@ -619,4 +619,196 @@ async def download_pattern_pdf(
     compiled_with_overrides = apply_admin_overrides_to_compiled(compiled, db_pattern)
     pdf_bytes = render_customized_pattern_pdf(compiled_with_overrides, config)
 
-    safe_slug = re.sub(r"[^a-z
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", compiled_with_overrides.title).strip("_") or "pattern"
+    filename = f"{safe_slug}_{config.terminology.value}_{config.handedness}.pdf"
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/patterns/{pattern_id}/original-pdf")
+async def download_original_pattern_pdf(
+    pattern_id: uuid.UUID,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    """Download the admin-uploaded original PDF for patterns the user can access."""
+    db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    pdf_key = _resolve_original_pdf_key(db_pattern, pattern_id) or f"patterns/{pattern_id}/original.pdf"
+    filename = _resolve_original_pdf_filename(db_pattern, pattern_id)
+
+    if hasattr(storage, "download_bytes"):
+        try:
+            pdf_bytes = await storage.download_bytes(pdf_key)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="No original PDF has been uploaded for this pattern.",
+            ) from exc
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    pdf_url = storage.generate_read_url(pdf_key)
+    return RedirectResponse(url=pdf_url, status_code=307)
+
+
+@app.post("/api/patterns/{pattern_id}/compile")
+async def api_compile_pattern(
+    pattern_id: uuid.UUID,
+    config: RenderConfig,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    """JSON endpoint for live frontend updates when toggling US/UK, handedness, or swatch gauge."""
+    await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    pattern_ast = await get_pattern_ast(db, pattern_id)
+    if pattern_ast is None:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+
+    return compile_pattern(pattern_ast, config)
+
+
+@app.post("/patterns/{pattern_id}/delete")
+async def delete_pattern(
+    pattern_id: uuid.UUID,
+    customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin-only: Remove a pattern from the shared catalog."""
+    db_pattern = await _get_accessible_pattern_or_404(db, pattern_id, customer)
+    await db.delete(db_pattern)
+    await db.commit()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.get("/api/patterns/{pattern_id}/progress", response_model=ProgressResponse)
+async def get_pattern_progress(
+    pattern_id: uuid.UUID,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch saved row completions, stitch counts, and custom yarn colors for this customer."""
+    await _get_accessible_pattern_or_404(db, pattern_id, customer)
+
+    stmt = select(PatternProgress).where(
+        PatternProgress.pattern_id == pattern_id,
+        PatternProgress.customer_id == customer.id,
+    )
+    result = await db.execute(stmt)
+    record = result.scalar_one_or_none()
+    logger.debug(
+        "[PROGRESS GET] pattern_id=%s customer_id=%s has_record=%s",
+        pattern_id,
+        customer.id,
+        record is not None,
+    )
+
+    if record is None:
+        return ProgressResponse()
+
+    return ProgressResponse(
+        completed_rows=record.completed_rows,
+        row_stitches_done=record.row_stitches_done,
+        custom_palette=record.custom_palette,
+        ui_state=record.ui_state,
+        updated_at=record.updated_at.isoformat(),
+    )
+
+
+@app.put("/api/patterns/{pattern_id}/progress", response_model=ProgressResponse)
+async def save_pattern_progress(
+    pattern_id: uuid.UUID,
+    payload: ProgressPayload,
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    """Upsert row completions, stitch counts, and custom yarn colors into PostgreSQL."""
+    await _get_accessible_pattern_or_404(db, pattern_id, customer)
+
+    stmt = select(PatternProgress).where(
+        PatternProgress.pattern_id == pattern_id,
+        PatternProgress.customer_id == customer.id,
+    )
+    result = await db.execute(stmt)
+    record = result.scalar_one_or_none()
+
+    serialized_palette = {
+        k: (v.model_dump(mode="json") if isinstance(v, PaletteEntry) else v)
+        for k, v in payload.custom_palette.items()
+    }
+
+    if record is None:
+        record = PatternProgress(
+            pattern_id=pattern_id,
+            customer_id=customer.id,
+            completed_rows=payload.completed_rows,
+            row_stitches_done=payload.row_stitches_done,
+            custom_palette=serialized_palette,
+            ui_state=payload.ui_state,
+        )
+        db.add(record)
+    else:
+        record.completed_rows = payload.completed_rows
+        record.row_stitches_done = payload.row_stitches_done
+        record.custom_palette = serialized_palette
+        record.ui_state = payload.ui_state
+
+    logger.debug(
+        "[PROGRESS PUT] pattern_id=%s customer_id=%s palette_keys=%s",
+        pattern_id,
+        customer.id,
+        list(payload.custom_palette.keys()),
+    )
+    await db.commit()
+    await db.refresh(record)
+
+    return ProgressResponse(
+        completed_rows=record.completed_rows,
+        row_stitches_done=record.row_stitches_done,
+        custom_palette=record.custom_palette,
+        ui_state=record.ui_state,
+        updated_at=record.updated_at.isoformat(),
+    )
+
+
+class PatternProgressSummaryItem(BaseModel):
+    done_rows: int = 0
+    partial_sts: int = 0
+
+
+@app.get("/api/progress/summary", response_model=dict[str, PatternProgressSummaryItem])
+async def get_all_patterns_progress_summary(
+    customer: ShopifyCustomer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return per-pattern completed row counts and in-progress stitches for the library badges."""
+    stmt = select(PatternProgress).where(PatternProgress.customer_id == customer.id)
+    result = await db.execute(stmt)
+    records = result.scalars().all()
+
+    summary: dict[str, PatternProgressSummaryItem] = {}
+    for rec in records:
+        completed = rec.completed_rows or {}
+        stitches = rec.row_stitches_done or {}
+
+        done_rows = sum(1 for v in completed.values() if v)
+        partial_sts = sum(
+            int(sts)
+            for row_key, sts in stitches.items()
+            if not completed.get(row_key) and isinstance(sts, (int, float)) and sts > 0
+        )
+
+        if done_rows > 0 or partial_sts > 0:
+            summary[str(rec.pattern_id)] = PatternProgressSummaryItem(
+                done_rows=done_rows,
+                partial_sts=partial_sts,
+            )
+
+    return summary
