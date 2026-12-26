@@ -52,12 +52,20 @@
 
       <!-- Step 1: Pick a saved or pinned palette -->
       <div id="palette-import-step-1">
-        <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
+        <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap; align-items:center;">
           <input type="search" id="saved-palette-search" placeholder="Filter saved/pinned palettes..."
                  style="flex:1; min-width:200px; padding:0.45rem;" />
-          <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.85rem;">
-            <input type="checkbox" id="pinned-palettes-only" checked />
-            Pinned only
+          <label
+            id="pinned-palettes-label"
+            for="pinned-palettes-only"
+            style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.85rem; opacity:0.55; cursor:not-allowed; color:#64748b;"
+            title="Pinned palettes coming soon"
+          >
+            <input type="checkbox" id="pinned-palettes-only" disabled aria-disabled="true" style="cursor:not-allowed;" />
+            <span>Pinned only</span>
+            <small data-pinned-coming-soon="1" style="font-size:0.72rem; padding:0.05rem 0.35rem; border-radius:999px; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;">
+              coming soon
+            </small>
           </label>
         </div>
         <div id="saved-palettes-list" style="display:grid; gap:0.6rem; max-height:360px; overflow-y:auto;"></div>

@@ -97,23 +97,38 @@ class Pattern(Base):
 
     @property
     def effective_colors(self) -> list[dict[str, Any]]:
-        """Applies admin color label/hex overrides on top of parsed colors."""
-        color_overrides = (self.admin_overrides or {}).get("color_labels") or {}
-        lower_map = {str(k).lower(): v for k, v in color_overrides.items()}
+        """Applies admin color label and hex overrides on top of parsed colors."""
+        overrides = self.admin_overrides or {}
+        color_labels = overrides.get("color_labels") or {}
+        color_overrides = overrides.get("color_overrides") or {}
+
+        label_lower = {str(k).strip().lower(): v for k, v in color_labels.items()}
+        override_lower = {str(k).strip().lower(): v for k, v in color_overrides.items()}
+
         result = []
         for col in self.colors or []:
             updated = dict(col)
             orig_name = updated.get("name")
-            override_val = None
             if orig_name:
-                if orig_name in color_overrides:
-                    override_val = color_overrides[orig_name]
-                else:
-                    override_val = lower_map.get(orig_name.lower())
-            if isinstance(override_val, dict):
-                updated.update(override_val)
-            elif isinstance(override_val, str) and override_val.strip():
-                updated["label"] = override_val.strip()
+                key = str(orig_name).strip()
+                lower_key = key.lower()
+
+                label_val = color_labels.get(key)
+                if label_val is None:
+                    label_val = label_lower.get(lower_key)
+                if isinstance(label_val, dict):
+                    updated.update({k: v for k, v in label_val.items() if v is not None})
+                elif isinstance(label_val, str) and label_val.strip():
+                    updated["label"] = label_val.strip()
+
+                override_val = color_overrides.get(key)
+                if override_val is None:
+                    override_val = override_lower.get(lower_key)
+                if isinstance(override_val, dict):
+                    updated.update({k: v for k, v in override_val.items() if v is not None})
+                elif isinstance(override_val, str) and override_val.strip():
+                    updated["label"] = override_val.strip()
+
             result.append(updated)
         return result
 

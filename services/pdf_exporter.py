@@ -51,17 +51,16 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    # Build color lookup (including aliases)
+    # Build color lookup (including label, display_name, and aliases)
     color_map = {}
     for c in _get_attr_or_key(pattern, "colors") or []:
-        c_name = (_get_attr_or_key(c, "name") or "").lower()
-        if c_name:
-            color_map[c_name] = c
-        display_name = _get_attr_or_key(c, "display_name")
-        if display_name:
-            color_map[display_name.lower()] = c
+        for key_attr in ("name", "label", "display_name"):
+            val = _get_attr_or_key(c, key_attr)
+            if isinstance(val, str) and val.strip():
+                color_map[val.strip().lower()] = c
         for alias in _get_attr_or_key(c, "aliases") or []:
-            color_map[str(alias).lower()] = c
+            if alias:
+                color_map[str(alias).strip().lower()] = c
 
     # Title & Config Summary
     pdf.set_font("Helvetica", "B", 18)
@@ -101,11 +100,14 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
 
         if item_type == "yarn":
             c = (
-                color_map.get((color_code or "").lower())
-                or color_map.get((pill_color or "").lower())
-                or color_map.get(s_name.lower())
+                color_map.get((color_code or "").strip().lower())
+                or color_map.get((pill_color or "").strip().lower())
+                or color_map.get(s_name.strip().lower())
             )
-            pill_label = (_get_attr_or_key(c, "name") if c else None) or (pill_color or "")
+            pill_label = (
+                (_get_attr_or_key(c, "label") or _get_attr_or_key(c, "name") if c else None)
+                or (pill_color or "")
+            )
             if pill_label:
                 bg = _hex_to_rgb(_get_attr_or_key(c, "bg_hex") if c else None, (229, 231, 235))
                 fg = _hex_to_rgb(_get_attr_or_key(c, "text_hex") if c else None, (17, 24, 39))
@@ -252,29 +254,17 @@ def apply_admin_overrides_to_compiled(compiled: Any, db_pattern: Any) -> Any:
             if eff:
                 label_val = eff.get("label")
                 if label_val:
-                    if isinstance(c, dict):
-                        c["label"] = label_val
-                        c["display_name"] = label_val
-                    else:
-                        if hasattr(c, "label"):
-                            setattr(c, "label", label_val)
-                        if hasattr(c, "display_name"):
-                            setattr(c, "display_name", label_val)
-                if eff.get("bg_hex") and hasattr(c, "bg_hex"):
-                    setattr(c, "bg_hex", eff["bg_hex"])
-                if eff.get("text_hex") and hasattr(c, "text_hex"):
-                    setattr(c, "text_hex", eff["text_hex"])
+                    _set_attr_or_key(c, "label", label_val)
+                    _set_attr_or_key(c, "display_name", label_val)
+                if eff.get("bg_hex"):
+                    _set_attr_or_key(c, "bg_hex", eff["bg_hex"])
+                if eff.get("text_hex"):
+                    _set_attr_or_key(c, "text_hex", eff["text_hex"])
 
             raw_lbl = color_labels_override.get(orig_name) or color_labels_override.get(key)
             if isinstance(raw_lbl, str) and raw_lbl.strip():
-                if isinstance(c, dict):
-                    c["label"] = raw_lbl.strip()
-                    c["display_name"] = raw_lbl.strip()
-                else:
-                    if hasattr(c, "label"):
-                        setattr(c, "label", raw_lbl.strip())
-                    if hasattr(c, "display_name"):
-                        setattr(c, "display_name", raw_lbl.strip())
+                _set_attr_or_key(c, "label", raw_lbl.strip())
+                _set_attr_or_key(c, "display_name", raw_lbl.strip())
 
     # 3. Supplies (if admin overrode supplies, map to compiled supply shape while preserving scaled_quantity)
     if "supplies" in overrides and isinstance(overrides["supplies"], list):

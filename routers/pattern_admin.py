@@ -63,6 +63,15 @@ def _safe_pdf_filename(name: str | None) -> str:
     return cleaned if cleaned.lower().endswith(".pdf") else f"{cleaned}.pdf"
 
 
+def _normalize_hex(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().lower()
+    if not cleaned.startswith("#"):
+        cleaned = f"#{cleaned}"
+    return cleaned if re.fullmatch(r"#[0-9a-f]{6}", cleaned) else None
+
+
 class SupplyOverrideItem(BaseModel):
     id: str | None = None
     item_type: Literal["yarn", "hook", "notion"] = "yarn"
@@ -88,11 +97,18 @@ class AdminQaChecklistPatch(BaseModel):
     items: dict[str, bool] = Field(default_factory=dict)
 
 
+class ColorOverrideItem(BaseModel):
+    label: str | None = Field(default=None, max_length=32)
+    bg_hex: str | None = Field(default=None, pattern=r"^#?[0-9a-fA-F]{6}$")
+    text_hex: str | None = Field(default=None, pattern=r"^#?[0-9a-fA-F]{6}$")
+
+
 class PatternAdminOverrideRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     designer: str | None = Field(default=None, max_length=255)
     pattern_note: str | None = None
     color_labels: dict[str, str | dict[str, Any]] | None = None
+    color_overrides: dict[str, ColorOverrideItem] | None = None
     supplies: list[SupplyOverrideItem] | None = None
     tutorials: list[TutorialOverrideItem] | None = None
     qa_checklist: AdminQaChecklistPatch | None = None
@@ -102,6 +118,7 @@ class PatternAdminOverrideRequest(BaseModel):
             "designer",
             "pattern_note",
             "color_labels",
+            "color_overrides",
             "supplies",
             "tutorials",
             "qa_checklist",
@@ -371,6 +388,30 @@ async def update_pattern_admin_overrides(
             overrides["color_labels"] = existing_labels
         else:
             overrides.pop("color_labels", None)
+
+    if payload.color_overrides is not None:
+        existing_overrides: dict[str, Any] = dict(overrides.get("color_overrides") or {})
+        for orig_color_name, item in payload.color_overrides.items():
+            key = orig_color_name.strip()
+            if not key:
+                continue
+            prev = dict(existing_overrides.get(key) or {})
+            if item.label is not None:
+                trimmed = item.label.strip()
+                if trimmed:
+                    prev["label"] = trimmed
+            bg = _normalize_hex(item.bg_hex)
+            if bg:
+                prev["bg_hex"] = bg
+            fg = _normalize_hex(item.text_hex)
+            if fg:
+                prev["text_hex"] = fg
+            if prev:
+                existing_overrides[key] = prev
+        if existing_overrides:
+            overrides["color_overrides"] = existing_overrides
+        else:
+            overrides.pop("color_overrides", None)
 
     if payload.supplies is not None:
         overrides["supplies"] = [item.model_dump() for item in payload.supplies]

@@ -661,7 +661,7 @@
       const key = normalizeRowColorKey(rawKey);
       return getEffectiveLabelForKey(key.toLowerCase(), fallbackLabel || key);
     },
-    syncAdminColorDefaults(colorOverrides, { clearMatchingLocalOverrides = true } = {}) {
+    syncAdminColorDefaults(colorOverrides, { clearMatchingLocalOverrides = false } = {}) {
       if (!colorOverrides || typeof colorOverrides !== 'object') return;
 
       const normalizedEntries = new Map();
@@ -928,6 +928,33 @@
   let activeImportPalette = null;
   let paletteSearchTimer = null;
 
+  function disablePinnedPalettesComingSoon() {
+    const checkbox = document.getElementById('pinned-palettes-only');
+    if (!checkbox) return;
+
+    checkbox.checked = false;
+    checkbox.disabled = true;
+    checkbox.setAttribute('aria-disabled', 'true');
+    checkbox.style.cursor = 'not-allowed';
+
+    const label = checkbox.closest('label') || checkbox.parentElement;
+    if (label) {
+      label.style.opacity = '0.55';
+      label.style.cursor = 'not-allowed';
+      label.style.color = '#64748b';
+      label.title = 'Pinned palettes coming soon';
+
+      if (!label.querySelector('[data-pinned-coming-soon]')) {
+        const badge = document.createElement('small');
+        badge.setAttribute('data-pinned-coming-soon', '1');
+        badge.textContent = 'coming soon';
+        badge.style.cssText =
+          'margin-left:0.35rem; font-size:0.72rem; padding:0.05rem 0.35rem; border-radius:999px; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;';
+        label.appendChild(badge);
+      }
+    }
+  }
+
   function hexToRgbTuple(hex) {
     const rgb = parseRgbFromColor(hex);
     return rgb ? [rgb.r, rgb.g, rgb.b] : [229, 231, 235];
@@ -982,6 +1009,7 @@
     if (!canUseYarnApiImport()) return;
     const modal = document.getElementById('palette-import-modal');
     if (!modal) return;
+    disablePinnedPalettesComingSoon();
     activeImportPalette = null;
     showImportStep(1);
     modal.showModal();
@@ -991,19 +1019,17 @@
 
   async function fetchSavedYarnPalettes() {
     if (!canUseYarnApiImport()) return;
+    disablePinnedPalettesComingSoon();
     const listEl = document.getElementById('saved-palettes-list');
     const query = (document.getElementById('saved-palette-search')?.value || '').trim().toLowerCase();
-    const pinnedOnly = Boolean(document.getElementById('pinned-palettes-only')?.checked);
+    const pinnedOnly = false;
     if (!listEl) return;
 
-    const scope = pinnedOnly ? 'mine' : 'all';
-    listEl.innerHTML = `<p style="color:#64748b; font-size:0.85rem; margin:0;">${
-      pinnedOnly ? 'Loading your pinned palettes...' : 'Loading palettes...'
-    }</p>`;
+    const scope = 'all';
+    listEl.innerHTML = '<p style="color:#64748b; font-size:0.85rem; margin:0;">Loading palettes...</p>';
 
     try {
       const params = new URLSearchParams({ scope });
-      if (pinnedOnly) params.set('pinned', 'true');
       if (query) params.set('q', query);
 
       const res = await fetch(`${YARN_PALETTES_ENDPOINT}?${params.toString()}`, {
@@ -1025,10 +1051,7 @@
       });
 
       if (!filtered.length) {
-        const emptyMsg = pinnedOnly
-          ? 'No pinned palettes found. Uncheck "Pinned only" to browse all palettes.'
-          : 'No palettes matched your search.';
-        listEl.innerHTML = `<p style="color:#64748b; font-size:0.85rem; margin:0;">${emptyMsg}</p>`;
+        listEl.innerHTML = '<p style="color:#64748b; font-size:0.85rem; margin:0;">No palettes matched your search.</p>';
         return;
       }
 
@@ -1049,8 +1072,7 @@
           .join('');
 
         const metaBits = [`${swatches.length} colors`];
-        if (palette.is_pinned) metaBits.push('Pinned');
-        if (palette.is_mine && !palette.is_pinned) metaBits.push('Mine');
+        if (palette.is_mine) metaBits.push('Mine');
 
         card.innerHTML = `
           <div>
@@ -1228,6 +1250,8 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    disablePinnedPalettesComingSoon();
+
     const modal = document.getElementById('yarn-picker-modal');
     const closeBtn = document.getElementById('close-yarn-modal');
     const searchInput = document.getElementById('yarn-search-input');
@@ -1266,10 +1290,6 @@
       clearTimeout(paletteSearchTimer);
       paletteSearchTimer = setTimeout(fetchSavedYarnPalettes, 200);
     });
-    document.getElementById('pinned-palettes-only')?.addEventListener('change', () => {
-      activeImportPalette = null;
-      fetchSavedYarnPalettes();
-    });
 
     applySavedPaletteToDOM();
   });
@@ -1278,7 +1298,7 @@
     const overrides = event.detail?.colorOverrides || event.detail?.color_overrides;
     if (overrides && window.PatternPalette?.syncAdminColorDefaults) {
       window.PatternPalette.syncAdminColorDefaults(overrides, {
-        clearMatchingLocalOverrides: true,
+        clearMatchingLocalOverrides: false,
       });
     }
   });
