@@ -709,18 +709,34 @@
       }
     }
 
+    function formatApiErrorDetail(detail, statusCode) {
+      if (Array.isArray(detail)) {
+        const msgs = detail
+          .map(item => (item && typeof item === "object" ? item.msg : String(item)))
+          .filter(Boolean);
+        if (msgs.length) return msgs.join("; ");
+      }
+      if (typeof detail === "string" && detail.trim()) {
+        return detail;
+      }
+      return `Request failed (${statusCode})`;
+    }
+
     async function submitPatternAccessHelp(event) {
       event.preventDefault();
       const form = event.currentTarget;
       const statusEl = document.getElementById("access-help-status");
       const submitBtn = form.querySelector('button[type="submit"]');
+      const parsedCustomerId = /^\d+$/.test(CURRENT_CUSTOMER_ID)
+        ? Number(CURRENT_CUSTOMER_ID)
+        : null;
       const payload = {
         name: form.name.value.trim(),
         email: form.email.value.trim(),
         purchase_source: form.purchase_source.value,
         order_number: form.order_number.value.trim(),
         notes: form.notes.value.trim(),
-        customer_id: CURRENT_CUSTOMER_ID || null,
+        customer_id: parsedCustomerId,
         status: 'unreviewed',
       };
 
@@ -739,7 +755,7 @@
         });
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({}));
-          throw new Error(err.detail || `Request failed (${resp.status})`);
+          throw new Error(formatApiErrorDetail(err.detail, resp.status));
         }
         const created = await resp.json().catch(() => null);
         accessRequestsCache.unshift(created || {
