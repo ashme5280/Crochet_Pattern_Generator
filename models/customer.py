@@ -95,6 +95,10 @@ class ShopifyCustomer(Base):
         foreign_keys="ProgressPhoto.customer_id",
         cascade="all, delete-orphan",
     )
+    access_requests: Mapped[list["PatternAccessRequest"]] = relationship(
+        back_populates="customer",
+        foreign_keys="PatternAccessRequest.customer_id",
+    )
 
     def gallery_byline(self, is_uploader_admin: bool = False) -> str:
         nickname = (self.community_nickname or "").strip()
@@ -103,6 +107,46 @@ class ShopifyCustomer(Base):
         if is_uploader_admin or self.is_admin:
             return "By Admin"
         return "By member"
+
+
+class PatternAccessRequest(Base):
+    __tablename__ = "pattern_access_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    customer_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("shopify_customers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    purchase_source: Mapped[str] = mapped_column(String(64), nullable=False)
+    order_number: Mapped[str] = mapped_column(String(128), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="unreviewed",
+        server_default=text("'unreviewed'"),
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        nullable=False,
+    )
+
+    customer: Mapped["ShopifyCustomer | None"] = relationship(
+        back_populates="access_requests",
+        foreign_keys=[customer_id],
+    )
+
+    __table_args__ = (
+        Index("ix_pattern_access_requests_status_created", "status", "created_at"),
+    )
 
 
 class PatternProgress(Base):
