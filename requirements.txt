@@ -17,3 +17,4 @@ redis==8.2.0
 greenlet
 sqlalchemy[asyncio]==2.1.10
 uvicorn[standard]==0.55.0
+email-validator
