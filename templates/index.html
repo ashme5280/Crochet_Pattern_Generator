@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Crochet Pattern Customizer — ashme5280</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
+    html { overflow-x: hidden; }
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 0 auto 2rem; padding: 0 1rem; color: #1f2937; background: #f9fafb; overflow-x: hidden; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
     h1, h2 { margin-top: 0; }
     .account-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; font-size: 0.9rem; }
@@ -120,12 +121,13 @@
   </style>
 </head>
 <body data-customer-id="{{ customer.id if customer else '' }}" data-view-as="{{ view_as or 'admin' }}">
+  {% include "partials/_site_header.html" %}
 
   {% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
   {% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
   {% set effective_member = effective_is_member if effective_is_member is defined else (is_admin or (customer and customer.is_active_member)) %}
 
-  <header class="account-bar">
+  <header class="account-bar" style="margin-top: 1.5rem;">
     <div>
       <strong>ashme5280 Pattern Customizer</strong>
     </div>

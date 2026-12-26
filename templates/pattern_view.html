@@ -124,7 +124,8 @@
   data-can-import-yarn-api="{{ 'true' if can_import_yarn_api else 'false' }}"
   data-progress-url="/api/patterns/{{ pattern_id }}/progress"
 >
-  {% include "partials/pattern_view/_header.html" %}
+    {% include "partials/_site_header.html" %}
+    {% include "partials/pattern_view/_header.html" %}
 
   {% if real_admin %}
     {% include "partials/pattern_view/_admin_qa_checklist.html" %}
