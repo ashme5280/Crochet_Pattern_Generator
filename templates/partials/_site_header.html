@@ -1,12 +1,15 @@
 <style>
+  .ashme-topbar,
+  .ashme-topbar *,
+  .ashme-drawer,
+  .ashme-drawer * {
+    box-sizing: border-box;
+  }
+
   .ashme-topbar {
     position: relative;
     min-height: 96px;
-    width: 100vw;
-    left: 50%;
-    right: 50%;
-    margin-left: -50vw;
-    margin-right: -50vw;
+    width: 100%;
     display: flex;
     align-items: center;
     background-image:
@@ -20,25 +23,41 @@
     background-position: center 42%;
     color: #1f2937;
     border-bottom: 1px solid rgba(31, 41, 55, 0.12);
+    overflow-x: clip;
   }
 
   .ashme-topbar-inner {
     width: 100%;
     max-width: 1280px;
     margin: 0 auto;
-    padding: 0.75rem 1.25rem;
+    padding: 0.75rem clamp(0.75rem, 2vw, 1.5rem);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.6rem;
   }
 
-  .ashme-topbar-left,
+  .ashme-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
   .ashme-topbar-links {
     display: flex;
     align-items: center;
-    gap: 0.65rem;
-    flex-wrap: wrap;
+    gap: 0.4rem;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ashme-topbar-links::-webkit-scrollbar {
+    display: none;
   }
 
   .ashme-brand-link,
@@ -48,26 +67,31 @@
     font-weight: 600;
   }
 
+  .ashme-brand-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    white-space: nowrap;
+    font-size: clamp(0.85rem, 1.1vw, 1rem);
+  }
+
   .ashme-logo-sm {
     width: 32px;
     height: 32px;
     object-fit: cover;
     border-radius: 6px;
     border: 1px solid rgba(17, 24, 39, 0.18);
-  }
-
-  .ashme-brand-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
+    flex-shrink: 0;
   }
 
   .ashme-topbar-links a {
-    background: rgba(255, 255, 255, 0.55);
-    border: 1px solid rgba(17, 24, 39, 0.1);
-    padding: 0.3rem 0.65rem;
+    background: rgba(255, 255, 255, 0.58);
+    border: 1px solid rgba(17, 24, 39, 0.12);
+    padding: 0.28rem 0.58rem;
     border-radius: 999px;
-    font-size: 0.88rem;
+    font-size: clamp(0.74rem, 0.9vw, 0.86rem);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .ashme-topbar-links a:hover {
@@ -80,8 +104,15 @@
     color: #111827;
     border: 1px solid rgba(17, 24, 39, 0.16);
     border-radius: 8px;
-    padding: 0.4rem 0.7rem;
+    padding: 0.4rem 0.65rem;
     cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 720px) {
+    .ashme-topbar-links {
+      display: none;
+    }
   }
 
   .ashme-drawer-backdrop {

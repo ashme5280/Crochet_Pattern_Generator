@@ -6,11 +6,12 @@
   <title>Crochet Pattern Customizer — ashme5280</title>
   <style>
     html { overflow-x: hidden; }
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 0 auto 2rem; padding: 0 1rem; color: #1f2937; background: #f9fafb; overflow-x: hidden; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0 0 2rem; padding: 0; color: #1f2937; background: #f9fafb; overflow-x: hidden; }
+    .page-wrap { max-width: 820px; margin: 1.5rem auto 0; padding: 0 1rem; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
     h1, h2 { margin-top: 0; }
     .account-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; font-size: 0.9rem; }
-    .account-controls { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; }
+    .account-controls { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
     .badge { display: inline-flex; align-items: center; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
     .badge-member { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
     .badge-admin { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
@@ -123,278 +124,280 @@
 <body data-customer-id="{{ customer.id if customer else '' }}" data-view-as="{{ view_as or 'admin' }}">
   {% include "partials/_site_header.html" %}
 
-  {% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
-  {% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
-  {% set effective_member = effective_is_member if effective_is_member is defined else (is_admin or (customer and customer.is_active_member)) %}
+  <div class="page-wrap">
+    {% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
+    {% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
+    {% set effective_member = effective_is_member if effective_is_member is defined else (is_admin or (customer and customer.is_active_member)) %}
 
-  <header class="account-bar" style="margin-top: 1.5rem;">
-    <div>
-      <strong>ashme5280 Pattern Customizer</strong>
-    </div>
-    <div class="account-controls">
-      {% if customer %}
-        <a href="/community/photos"
-           class="toolbar-btn secondary"
-           style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
-          Community Gallery
-        </a>
-
-        {% if is_admin %}
-          <a href="/admin/moderation/photos"
+    <header class="account-bar">
+      <div>
+        <strong>ashme5280 Pattern Customizer</strong>
+      </div>
+      <div class="account-controls">
+        {% if customer %}
+          <a href="/community/photos"
              class="toolbar-btn secondary"
-             style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
-            <span>Admin Photo Queue</span>
-            <span style="background:{{ '#d97706' if (pending_photo_count or 0) > 0 else '#e5e7eb' }}; color:{{ '#ffffff' if (pending_photo_count or 0) > 0 else '#374151' }}; padding:0.05rem 0.45rem; border-radius:999px; font-size:0.75rem; font-weight:700;">
-              {{ pending_photo_count or 0 }}
-            </span>
+             style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
+            Community Gallery
           </a>
-        {% endif %}
 
-        {% if real_admin %}
-          <form action="/api/admin/view-as" method="post" class="view-as-form">
-            <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
-            <label for="view-as-select" class="meta">View as:</label>
-            <select id="view-as-select" name="view_as" class="view-as-select" onchange="this.form.submit()">
-              <option value="admin" {% if current_view_as == "admin" %}selected{% endif %}>Admin</option>
-              <option value="member" {% if current_view_as == "member" %}selected{% endif %}>Member</option>
-              <option value="free" {% if current_view_as == "free" %}selected{% endif %}>Free</option>
-            </select>
-          </form>
+          {% if is_admin %}
+            <a href="/admin/moderation/photos"
+               class="toolbar-btn secondary"
+               style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
+              <span>Admin Photo Queue</span>
+              <span style="background:{{ '#d97706' if (pending_photo_count or 0) > 0 else '#e5e7eb' }}; color:{{ '#ffffff' if (pending_photo_count or 0) > 0 else '#374151' }}; padding:0.05rem 0.45rem; border-radius:999px; font-size:0.75rem; font-weight:700;">
+                {{ pending_photo_count or 0 }}
+              </span>
+            </a>
+          {% endif %}
 
-          <form action="/api/admin/refresh-tags" method="post" style="margin:0;">
-            <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
-            <button type="submit" class="toolbar-btn secondary">Refresh Tags</button>
-          </form>
-        {% endif %}
+          {% if real_admin %}
+            <form action="/api/admin/view-as" method="post" class="view-as-form">
+              <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+              <label for="view-as-select" class="meta">View as:</label>
+              <select id="view-as-select" name="view_as" class="view-as-select" onchange="this.form.submit()">
+                <option value="admin" {% if current_view_as == "admin" %}selected{% endif %}>Admin</option>
+                <option value="member" {% if current_view_as == "member" %}selected{% endif %}>Member</option>
+                <option value="free" {% if current_view_as == "free" %}selected{% endif %}>Free</option>
+              </select>
+            </form>
 
-        <span style="font-size:0.85rem; color:#6b7280;">
-          {{ customer.display_name or customer.email }}
-        </span>
+            <form action="/api/admin/refresh-tags" method="post" style="margin:0;">
+              <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+              <button type="submit" class="toolbar-btn secondary">Refresh Tags</button>
+            </form>
+          {% endif %}
 
-        <form action="/auth/logout" method="post" style="margin:0;">
-          <button type="submit" class="toolbar-btn secondary">Sign Out</button>
-        </form>
-      {% endif %}
-    </div>
-  </header>
-
-  {% if customer and real_admin and current_view_as != "admin" %}
-    <div class="preview-banner" role="status">
-      <span>
-        Previewing as <strong>{{ current_view_as | capitalize }}</strong> tier. Admin upload/delete controls are hidden; backend permissions remain unchanged.
-      </span>
-      <form action="/api/admin/view-as" method="post" style="margin:0;">
-        <input type="hidden" name="view_as" value="admin" />
-        <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
-        <button type="submit" class="toolbar-btn secondary">Return to Admin</button>
-      </form>
-    </div>
-  {% endif %}
-
-  {% if library_tutorial and library_tutorial.youtube_id %}
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
-        <div>
-          <h2 style="margin:0; font-size:1.1rem;">{{ library_tutorial.title or "How to Use the Pattern Customizer" }}</h2>
-          <div class="meta">Quick walkthrough video</div>
-        </div>
-        <button type="button" class="toolbar-btn" onclick="loadLibraryTutorialVideo()">
-          Play Walkthrough
-        </button>
-      </div>
-      <div id="library-tutorial-player-wrap" style="border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#0f172a;">
-        <div style="padding:1rem; color:#e2e8f0; font-size:0.9rem;">
-          Click <strong>Play Walkthrough</strong> to load the YouTube video.
-        </div>
-      </div>
-    </div>
-    <script>
-      function loadLibraryTutorialVideo() {
-        const wrap = document.getElementById("library-tutorial-player-wrap");
-        if (!wrap) return;
-        const videoId = {{ (library_tutorial.youtube_id or '') | tojson }};
-        const startSec = Number({{ library_tutorial.start_sec or 0 }});
-        const title = {{ (library_tutorial.title or 'How to Use the Pattern Customizer') | tojson }};
-        if (!videoId) return;
-
-        const params = new URLSearchParams({ rel: "0", autoplay: "1" });
-        if (startSec > 0) params.set("start", String(startSec));
-
-        const iframe = document.createElement("iframe");
-        iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
-        iframe.title = title;
-        iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
-        iframe.allowFullscreen = true;
-        iframe.style.cssText = "width:100%; aspect-ratio:16/9; border:0; display:block;";
-        wrap.replaceChildren(iframe);
-      }
-    </script>
-  {% endif %}
-
-  {% if not customer %}
-    <div class="card">
-      <h1>Member Crochet Pattern Customizer</h1>
-      <p class="meta" style="font-size: 0.95rem; line-height: 1.5; margin-bottom: 1.25rem;">
-        Sign in with your <strong>ashme5280.com</strong> account to convert terminology (US/UK),
-        flip right- or left-handed instructions, rescale for your yarn weight and swatch gauge,
-        customize yarn colors, and save your row progress across devices.
-      </p>
-      <a href="/auth/shopify/login" class="btn-primary">Sign in with Shopify</a>
-    </div>
-
-  {% else %}
-    {% if is_admin %}
-      <div class="card">
-        <h2>Admin: Upload &amp; Parse Catalog Pattern</h2>
-        <p class="meta">Upload a PDF crochet pattern to add it to the member catalog.</p>
-        <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
-          <input type="file" name="file" accept=".pdf,application/pdf" required />
-          <input type="text" name="required_tier" class="input-text" placeholder="Optional Appstle / SKU tag (blank = free)" />
-          <label class="meta" style="display: inline-flex; align-items: center; gap: 0.35rem;">
-            <input type="checkbox" name="refresh" value="true" />
-            Force re-parse
-          </label>
-          <button type="submit">Upload &amp; Parse PDF</button>
-        </form>
-
-        <details class="tutorial-details">
-          <summary>Library Tutorial Video Settings (Admin)</summary>
-          <form id="library-tutorial-form" class="tutorial-admin-grid" onsubmit="saveLibraryTutorial(event)">
-            <label>
-              Title
-              <input type="text"
-                     id="lib-tut-title"
-                     class="input-text"
-                     value="{{ (library_tutorial.title if library_tutorial else 'How to Use the Pattern Customizer') | e }}" />
-            </label>
-            <label>
-              YouTube URL or Video ID
-              <input type="text"
-                     id="lib-tut-url"
-                     class="input-text"
-                     placeholder="https://www.youtube.com/watch?v=..."
-                     value="{{ (library_tutorial.url if library_tutorial else '') | e }}" />
-            </label>
-            <label style="display:flex; flex-direction:row; align-items:center; gap:0.45rem; font-weight:500;">
-              <input type="checkbox" id="lib-tut-hidden" />
-              Hide walkthrough on the library page
-            </label>
-            <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
-              <button type="submit" class="toolbar-btn">Save Tutorial</button>
-              <span id="lib-tut-status" class="meta" aria-live="polite"></span>
-            </div>
-          </form>
-        </details>
-      </div>
-    {% endif %}
-
-    {% if not effective_member and not is_admin %}
-      <div class="card" style="border-color: #fde68a; background: #fffbeb;">
-        <h2>Active Membership Required for Exclusive Patterns</h2>
-        <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 1rem;">
-          Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
-          <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
-        </p>
-        <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener">
-          View Membership Options
-        </a>
-      </div>
-    {% endif %}
-
-    <div class="card">
-      <h2>Pattern Library</h2>
-      {% if patterns %}
-        <div class="library-toolbar">
-          <input type="text"
-                 id="library-search"
-                 class="library-search-input"
-                 placeholder="Search patterns by title or sku"
-                 oninput="filterAndSortLibrary()" />
-
-          <select id="library-sort"
-                  class="library-sort-select"
-                  onchange="filterAndSortLibrary()">
-            <option value="default" selected>Sort: Default Order</option>
-            <option value="all">All</option>
-            <option value="my-patterns">My Patterns</option>
-            <option value="free">Free Patterns</option>
-            <option value="purchased">My Purchased</option>
-            <option value="title-asc">Title (A → Z)</option>
-            <option value="title-desc">Title (Z → A)</option>
-            <option value="designer-asc">Designer (A → Z)</option>
-          </select>
-
-          <button type="button" class="toolbar-btn secondary" onclick="resetLibraryFilters()">
-            Clear
-          </button>
-
-          <span id="library-count" class="library-count">
-            Showing {{ patterns|length }} of {{ patterns|length }} patterns
+          <span style="font-size:0.85rem; color:#6b7280;">
+            {{ customer.display_name or customer.email }}
           </span>
-        </div>
 
-        <ul id="pattern-list" class="pattern-list">
-          {% for p in patterns %}
-            {% set can_open = is_admin or (accessible_pattern_ids is defined and p.id in accessible_pattern_ids) %}
-            {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
-            {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
-            {% set req_tag = (p.required_tier or '')|trim|lower %}
-            {% set is_free = (req_tag == '') %}
-            <li class="pattern-item"
-                data-pattern-id="{{ p.id }}"
-                data-title="{{ (display_title or '')|lower }}"
-                data-designer="{{ (display_designer or '')|lower }}"
-                data-sku="{{ req_tag }}"
-                data-is-free="{{ '1' if is_free else '0' }}"
-                data-can-open="{{ '1' if can_open else '0' }}"
-                data-order="{{ loop.index0 }}">
-              <div>
+          <form action="/auth/logout" method="post" style="margin:0;">
+            <button type="submit" class="toolbar-btn secondary">Sign Out</button>
+          </form>
+        {% endif %}
+      </div>
+    </header>
+
+    {% if customer and real_admin and current_view_as != "admin" %}
+      <div class="preview-banner" role="status">
+        <span>
+          Previewing as <strong>{{ current_view_as | capitalize }}</strong> tier. Admin upload/delete controls are hidden; backend permissions remain unchanged.
+        </span>
+        <form action="/api/admin/view-as" method="post" style="margin:0;">
+          <input type="hidden" name="view_as" value="admin" />
+          <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+          <button type="submit" class="toolbar-btn secondary">Return to Admin</button>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if library_tutorial and library_tutorial.youtube_id %}
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+          <div>
+            <h2 style="margin:0; font-size:1.1rem;">{{ library_tutorial.title or "How to Use the Pattern Customizer" }}</h2>
+            <div class="meta">Quick walkthrough video</div>
+          </div>
+          <button type="button" class="toolbar-btn" onclick="loadLibraryTutorialVideo()">
+            Play Walkthrough
+          </button>
+        </div>
+        <div id="library-tutorial-player-wrap" style="border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#0f172a;">
+          <div style="padding:1rem; color:#e2e8f0; font-size:0.9rem;">
+            Click <strong>Play Walkthrough</strong> to load the YouTube video.
+          </div>
+        </div>
+      </div>
+      <script>
+        function loadLibraryTutorialVideo() {
+          const wrap = document.getElementById("library-tutorial-player-wrap");
+          if (!wrap) return;
+          const videoId = {{ (library_tutorial.youtube_id or '') | tojson }};
+          const startSec = Number({{ library_tutorial.start_sec or 0 }});
+          const title = {{ (library_tutorial.title or 'How to Use the Pattern Customizer') | tojson }};
+          if (!videoId) return;
+
+          const params = new URLSearchParams({ rel: "0", autoplay: "1" });
+          if (startSec > 0) params.set("start", String(startSec));
+
+          const iframe = document.createElement("iframe");
+          iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+          iframe.title = title;
+          iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+          iframe.allowFullscreen = true;
+          iframe.style.cssText = "width:100%; aspect-ratio:16/9; border:0; display:block;";
+          wrap.replaceChildren(iframe);
+        }
+      </script>
+    {% endif %}
+
+    {% if not customer %}
+      <div class="card">
+        <h1>Member Crochet Pattern Customizer</h1>
+        <p class="meta" style="font-size: 0.95rem; line-height: 1.5; margin-bottom: 1.25rem;">
+          Sign in with your <strong>ashme5280.com</strong> account to convert terminology (US/UK),
+          flip right- or left-handed instructions, rescale for your yarn weight and swatch gauge,
+          customize yarn colors, and save your row progress across devices.
+        </p>
+        <a href="/auth/shopify/login" class="btn-primary">Sign in with Shopify</a>
+      </div>
+
+    {% else %}
+      {% if is_admin %}
+        <div class="card">
+          <h2>Admin: Upload &amp; Parse Catalog Pattern</h2>
+          <p class="meta">Upload a PDF crochet pattern to add it to the member catalog.</p>
+          <form action="/patterns/upload" method="post" enctype="multipart/form-data" class="upload-row">
+            <input type="file" name="file" accept=".pdf,application/pdf" required />
+            <input type="text" name="required_tier" class="input-text" placeholder="Optional Appstle / SKU tag (blank = free)" />
+            <label class="meta" style="display: inline-flex; align-items: center; gap: 0.35rem;">
+              <input type="checkbox" name="refresh" value="true" />
+              Force re-parse
+            </label>
+            <button type="submit">Upload &amp; Parse PDF</button>
+          </form>
+
+          <details class="tutorial-details">
+            <summary>Library Tutorial Video Settings (Admin)</summary>
+            <form id="library-tutorial-form" class="tutorial-admin-grid" onsubmit="saveLibraryTutorial(event)">
+              <label>
+                Title
+                <input type="text"
+                       id="lib-tut-title"
+                       class="input-text"
+                       value="{{ (library_tutorial.title if library_tutorial else 'How to Use the Pattern Customizer') | e }}" />
+              </label>
+              <label>
+                YouTube URL or Video ID
+                <input type="text"
+                       id="lib-tut-url"
+                       class="input-text"
+                       placeholder="https://www.youtube.com/watch?v=..."
+                       value="{{ (library_tutorial.url if library_tutorial else '') | e }}" />
+              </label>
+              <label style="display:flex; flex-direction:row; align-items:center; gap:0.45rem; font-weight:500;">
+                <input type="checkbox" id="lib-tut-hidden" />
+                Hide walkthrough on the library page
+              </label>
+              <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+                <button type="submit" class="toolbar-btn">Save Tutorial</button>
+                <span id="lib-tut-status" class="meta" aria-live="polite"></span>
+              </div>
+            </form>
+          </details>
+        </div>
+      {% endif %}
+
+      {% if not effective_member and not is_admin %}
+        <div class="card" style="border-color: #fde68a; background: #fffbeb;">
+          <h2>Active Membership Required for Exclusive Patterns</h2>
+          <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 1rem;">
+            Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
+            <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
+          </p>
+          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener">
+            View Membership Options
+          </a>
+        </div>
+      {% endif %}
+
+      <div class="card">
+        <h2>Pattern Library</h2>
+        {% if patterns %}
+          <div class="library-toolbar">
+            <input type="text"
+                   id="library-search"
+                   class="library-search-input"
+                   placeholder="Search patterns by title or sku"
+                   oninput="filterAndSortLibrary()" />
+
+            <select id="library-sort"
+                    class="library-sort-select"
+                    onchange="filterAndSortLibrary()">
+              <option value="default" selected>Sort: Default Order</option>
+              <option value="all">All</option>
+              <option value="my-patterns">My Patterns</option>
+              <option value="free">Free Patterns</option>
+              <option value="purchased">My Purchased</option>
+              <option value="title-asc">Title (A → Z)</option>
+              <option value="title-desc">Title (Z → A)</option>
+              <option value="designer-asc">Designer (A → Z)</option>
+            </select>
+
+            <button type="button" class="toolbar-btn secondary" onclick="resetLibraryFilters()">
+              Clear
+            </button>
+
+            <span id="library-count" class="library-count">
+              Showing {{ patterns|length }} of {{ patterns|length }} patterns
+            </span>
+          </div>
+
+          <ul id="pattern-list" class="pattern-list">
+            {% for p in patterns %}
+              {% set can_open = is_admin or (accessible_pattern_ids is defined and p.id in accessible_pattern_ids) %}
+              {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
+              {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
+              {% set req_tag = (p.required_tier or '')|trim|lower %}
+              {% set is_free = (req_tag == '') %}
+              <li class="pattern-item"
+                  data-pattern-id="{{ p.id }}"
+                  data-title="{{ (display_title or '')|lower }}"
+                  data-designer="{{ (display_designer or '')|lower }}"
+                  data-sku="{{ req_tag }}"
+                  data-is-free="{{ '1' if is_free else '0' }}"
+                  data-can-open="{{ '1' if can_open else '0' }}"
+                  data-order="{{ loop.index0 }}">
                 <div>
-                  {% if can_open %}
-                    <a href="/patterns/{{ p.id }}" class="pattern-link">{{ display_title }}</a>
-                  {% else %}
-                    <strong style="color: #6b7280;">{{ display_title }}</strong>
-                  {% endif %}
-                  <span class="progress-pill" data-progress-badge style="display: none;"></span>
-                  <div class="meta">
-                    {% if display_designer %}by {{ display_designer }} · {% endif %}
-                    Source: {{ p.source_terminology.value }}
-                    {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
-                    {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
-                    {% if p.required_tier %} · Tier: {{ p.required_tier }}{% else %} · Free{% endif %}
+                  <div>
+                    {% if can_open %}
+                      <a href="/patterns/{{ p.id }}" class="pattern-link">{{ display_title }}</a>
+                    {% else %}
+                      <strong style="color: #6b7280;">{{ display_title }}</strong>
+                    {% endif %}
+                    <span class="progress-pill" data-progress-badge style="display: none;"></span>
+                    <div class="meta">
+                      {% if display_designer %}by {{ display_designer }} · {% endif %}
+                      Source: {{ p.source_terminology.value }}
+                      {% if p.base_yarn_weight %} · {{ p.base_yarn_weight }}{% endif %}
+                      {% if p.base_hook_mm %} · {{ p.base_hook_mm }}mm hook{% endif %}
+                      {% if p.required_tier %} · Tier: {{ p.required_tier }}{% else %} · Free{% endif %}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 0.85rem;">
-                {% if can_open %}
-                  <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
-                {% elif req_tag.startswith("sku-") %}
-                  <span class="meta">Purchase Required</span>
-                {% else %}
-                  <span class="meta">Members Only</span>
-                {% endif %}
+                <div style="display: flex; align-items: center; gap: 0.85rem;">
+                  {% if can_open %}
+                    <a href="/patterns/{{ p.id }}" class="pattern-link">Customize →</a>
+                  {% elif req_tag.startswith("sku-") %}
+                    <span class="meta">Purchase Required</span>
+                  {% else %}
+                    <span class="meta">Members Only</span>
+                  {% endif %}
 
-                {% if is_admin %}
-                  <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
-                        onsubmit="return confirm('Delete {{ display_title | e }}?');">
-                    <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
-                      Delete
-                    </button>
-                  </form>
-                {% endif %}
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
+                  {% if is_admin %}
+                    <form method="post" action="/patterns/{{ p.id }}/delete" style="margin: 0;"
+                          onsubmit="return confirm('Delete {{ display_title | e }}?');">
+                      <button type="submit" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9rem; padding: 0;">
+                        Delete
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
 
-        <div id="library-empty-msg" class="library-empty-msg">
-          No patterns match your current search or filter.
-        </div>
-      {% else %}
-        <p class="meta">No patterns available in the catalog yet.</p>
-      {% endif %}
-    </div>
-  {% endif %}
+          <div id="library-empty-msg" class="library-empty-msg">
+            No patterns match your current search or filter.
+          </div>
+        {% else %}
+          <p class="meta">No patterns available in the catalog yet.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
 
   <script>
     const CURRENT_CUSTOMER_ID = document.body.dataset.customerId || '';
