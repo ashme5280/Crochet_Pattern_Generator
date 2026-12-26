@@ -217,6 +217,31 @@
   <script src="{{ url_for('static', path='js/pattern_chart.js') }}" defer></script>
   <script src="{{ url_for('static', path='js/pattern_photos.js') }}" defer></script>
   {% if real_admin %}
-      <script src="{{ url_for('static', path='js/pattern_admin_media.js') }}" defer></script>
-      <script src="{{ url_for('static', path='js/pattern_admin_qa.js') }}" defer></script>
-    {% endif %}
+    <script src="{{ url_for('static', path='js/pattern_admin_media.js') }}" defer></script>
+    <script src="{{ url_for('static', path='js/pattern_admin_qa.js') }}" defer></script>
+    <script>
+      (() => {
+        const openBtn = document.getElementById("open-admin-links-drawer");
+        const closeBtn = document.getElementById("close-admin-links-drawer");
+        const backdrop = document.getElementById("admin-links-backdrop");
+        const drawer = document.getElementById("admin-links-drawer-panel");
+        if (!openBtn || !closeBtn || !backdrop || !drawer) return;
+
+        const setOpen = (isOpen) => {
+          backdrop.hidden = !isOpen;
+          drawer.hidden = !isOpen;
+          drawer.classList.toggle("is-open", isOpen);
+          openBtn.setAttribute("aria-expanded", String(isOpen));
+        };
+
+        openBtn.addEventListener("click", () => setOpen(true));
+        closeBtn.addEventListener("click", () => setOpen(false));
+        backdrop.addEventListener("click", () => setOpen(false));
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && !drawer.hidden) setOpen(false);
+        });
+      })();
+    </script>
+  {% endif %}
+</body>
+</html>
