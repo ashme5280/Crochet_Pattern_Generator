@@ -89,6 +89,29 @@
       border-color: #94a3b8;
       background: #f1f5f9;
     }
+    .instructions-panel {
+      border-color: #94a3b8;
+    }
+
+    .instructions-heading {
+      color: #0f172a;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .instructions-body {
+      background: #cbd5e1; /* Darker highlight than #e2e8f0 */
+      color: #0f172a;
+      font-size: 1.06rem;
+      line-height: 1.65;
+    }
+
+    /* Override inline editor font sizes/colors so the panel stays cohesive */
+    .instructions-body,
+    .instructions-body * {
+      font-size: 1.06rem !important;
+      line-height: 1.65 !important;
+    }
   </style>
 </head>
 <body
@@ -128,16 +151,16 @@
 
   {# Top Global Instructions Callout Box (matches Video Tutorials styling) #}
   {% set shown_note = effective_pattern_note if effective_pattern_note is defined else pattern.pattern_note %}
-  {% if shown_note or pattern.default_stitch %}
-    <div class="gauge-details video-tutorials-details" style="margin: 1rem 0;">
-      <div class="gauge-summary" style="cursor: default;">
-        INSTRUCTIONS
+    {% if shown_note or pattern.default_stitch %}
+      <div class="gauge-details video-tutorials-details instructions-panel" style="margin: 1rem 0;">
+        <div class="gauge-summary instructions-heading" style="cursor: default;">
+          INSTRUCTIONS
+        </div>
+        <div class="gauge-box instructions-body" data-pattern-note>
+          {{ (shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".")) | safe }}
+        </div>
       </div>
-      <div class="gauge-box" data-pattern-note style="line-height: 1.55;">
-        {{ (shown_note or ("Unless otherwise specified, all stitches are worked in " ~ pattern.default_stitch ~ ".")) | safe }}
-      </div>
-    </div>
-  {% endif %}
+    {% endif %}
 
   {% include "partials/pattern_view/_tutorials.html" %}
   {% include "partials/pattern_view/_progress_photos.html" %}

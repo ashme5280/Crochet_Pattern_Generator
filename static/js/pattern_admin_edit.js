@@ -441,7 +441,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function buildOverridesMapFromColors(colors) {
     const map = {};
-    colors.forEach((c) => {
+    (colors || []).forEach((c) => {
       const key = normalizeKey(c?.name);
       const hex = normalizeHex(c?.bg_hex, "");
       if (key && hex) {
@@ -453,6 +453,34 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
     return map;
+  }
+
+  function mergeColorOverrides(responseColors, responseOverrides, fallbackOverrides) {
+    const merged = buildOverridesMapFromColors(responseColors);
+    const extraSources = [responseOverrides, fallbackOverrides];
+
+    extraSources.forEach((src) => {
+      if (!src || typeof src !== "object") return;
+      Object.entries(src).forEach(([rawKey, entry]) => {
+        const key = normalizeKey(rawKey);
+        if (!key) return;
+        const bg = normalizeHex(
+          typeof entry === "string" ? entry : (entry?.bg_hex || entry?.bg || entry?.hex),
+          ""
+        );
+        const prev = merged[key] || {};
+        const nextBg = bg || prev.bg || "";
+        merged[key] = {
+          ...prev,
+          ...(entry?.label ? { label: entry.label } : {}),
+          ...(nextBg
+            ? { bg: nextBg, text: entry?.text_hex || entry?.text || computeContrastTextHex(nextBg) }
+            : {}),
+        };
+      });
+    });
+
+    return merged;
   }
 
   function applyLiveDomUpdates(data, fallbackOverrides = null) {
@@ -469,7 +497,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (Object.prototype.hasOwnProperty.call(data, "pattern_note")) {
       const nextNote = data.pattern_note || "";
       const noteEl = document.querySelector("[data-pattern-note]");
-      if (noteEl && nextNote) {
+      if (noteEl) {
         noteEl.innerHTML = nextNote;
       }
       if (noteEditor) noteEditor.innerHTML = nextNote;
@@ -566,13 +594,13 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    const overridesFromResponse =
-      data.color_overrides ||
-      data.colorOverrides ||
-      (Array.isArray(data.colors) ? buildOverridesMapFromColors(data.colors) : null) ||
-      fallbackOverrides;
+    const overridesFromResponse = mergeColorOverrides(
+      data.colors,
+      data.color_overrides || data.colorOverrides,
+      fallbackOverrides
+    );
 
-    if (overridesFromResponse && Object.keys(overridesFromResponse).length > 0) {
+    if (Object.keys(overridesFromResponse).length > 0) {
       document.dispatchEvent(
         new CustomEvent("pattern:admin-palette-updated", {
           detail: { colorOverrides: overridesFromResponse },
