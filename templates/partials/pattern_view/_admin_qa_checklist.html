@@ -42,8 +42,12 @@
       <div class="admin-qa-title-group">
         <strong>Admin QA Checklist</strong>
         <span id="admin-qa-progress" class="admin-qa-progress{% if all_done %} is-complete{% endif %}">{{ ns.checked_count }} / {{ tasks|length }}</span>
+        <span id="admin-qa-status" class="admin-qa-status" aria-live="polite">Saved</span>
       </div>
-      <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
+      <div class="admin-qa-actions">
+        <button type="button" id="admin-qa-save-btn" class="toolbar-btn">Save Checklist</button>
+        <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
+      </div>
     </div>
     <ul class="admin-qa-list">
       {% for key, label in tasks %}
@@ -107,6 +111,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: 0.75rem;
       margin-bottom: 0.65rem;
       padding-bottom: 0.45rem;
@@ -118,11 +123,17 @@
     .admin-qa-title-group {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 0.5rem;
       color: #713f12;
     }
     .admin-qa-card.is-complete .admin-qa-title-group {
       color: #14532d;
+    }
+    .admin-qa-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
     }
     .admin-qa-progress {
       font-size: 0.82rem;
@@ -136,6 +147,17 @@
     .admin-qa-card.is-complete .admin-qa-progress {
       background: #bbf7d0;
       color: #166534;
+    }
+    .admin-qa-status {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #6b7280;
+    }
+    .admin-qa-status.is-dirty {
+      color: #b45309;
+    }
+    .admin-qa-status.is-error {
+      color: #b91c1c;
     }
     .admin-qa-list {
       list-style: none;
@@ -171,89 +193,4 @@
       }
     }
   </style>
-
-  <script>
-    (function () {
-      const reopenBar = document.getElementById('admin-qa-reopen-bar');
-      const reopenLink = document.getElementById('admin-qa-reopen-link');
-      const card = document.getElementById('admin-qa-checklist');
-      const hideBtn = document.getElementById('admin-qa-hide-btn');
-      const progressEl = document.getElementById('admin-qa-progress');
-      if (!card || !reopenBar || !reopenLink) return;
-
-      const patternId = card.dataset.patternId;
-      const checkboxes = Array.from(card.querySelectorAll('.js-qa-item'));
-      const totalCount = checkboxes.length;
-
-      function updateProgressText() {
-        const checked = checkboxes.filter(cb => cb.checked).length;
-        const isComplete = totalCount > 0 && checked === totalCount;
-        if (progressEl) {
-          progressEl.textContent = `${checked} / ${totalCount}`;
-          progressEl.classList.toggle('is-complete', isComplete);
-        }
-        if (reopenLink) {
-          reopenLink.textContent = `Show Admin QA Checklist (${checked} / ${totalCount})`;
-        }
-        card.classList.toggle('is-complete', isComplete);
-        reopenBar.classList.toggle('is-complete', isComplete);
-      }
-
-      async function saveQaPatch(patch) {
-        if (!patternId) return false;
-        const resp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
-          method: 'PATCH',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qa_checklist: patch }),
-        });
-        if (!resp.ok) {
-          const text = await resp.text().catch(() => '');
-          throw new Error(`QA save failed (${resp.status}): ${text}`);
-        }
-        return true;
-      }
-
-      reopenLink.addEventListener('click', async (e) => {
-        e.preventDefault();
-        card.hidden = false;
-        card.dataset.hidden = 'false';
-        reopenBar.hidden = true;
-        try {
-          await saveQaPatch({ hidden: false });
-        } catch (err) {
-          console.error(err);
-        }
-      });
-
-      hideBtn?.addEventListener('click', async () => {
-        card.hidden = true;
-        card.dataset.hidden = 'true';
-        reopenBar.hidden = false;
-        try {
-          await saveQaPatch({ hidden: true });
-        } catch (err) {
-          console.error(err);
-        }
-      });
-
-      checkboxes.forEach(cb => {
-        cb.addEventListener('change', async () => {
-          const nextVal = cb.checked;
-          const key = cb.dataset.qaKey;
-          updateProgressText();
-          if (!key) return;
-          try {
-            await saveQaPatch({ items: { [key]: nextVal } });
-          } catch (err) {
-            console.error(err);
-            cb.checked = !nextVal;
-            updateProgressText();
-          }
-        });
-      });
-
-      updateProgressText();
-    })();
-  </script>
 {% endif %}

@@ -15,20 +15,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const checkboxes = Array.from(card.querySelectorAll(".js-qa-item"));
   const progressEl = document.getElementById("admin-qa-progress");
+  const statusEl = document.getElementById("admin-qa-status");
+  const saveBtn = document.getElementById("admin-qa-save-btn");
   const hideBtn = document.getElementById("admin-qa-hide-btn");
 
+  let dirty = false;
+  let inFlight = 0;
+  let saveQueue = Promise.resolve();
+
+  function setStatus(text, tone) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.classList.remove("is-dirty", "is-error");
+    if (tone) statusEl.classList.add(tone);
+  }
+
   function readLocalState() {
-    if (!patternId) return { hidden: null, items: {} };
+    if (!patternId) return { hidden: null, items: {}, dirty: false };
     try {
       const raw = localStorage.getItem(storageKey);
       const parsed = raw ? JSON.parse(raw) : null;
-      if (!parsed || typeof parsed !== "object") return { hidden: null, items: {} };
+      if (!parsed || typeof parsed !== "object") {
+        return { hidden: null, items: {}, dirty: false };
+      }
       return {
         hidden: typeof parsed.hidden === "boolean" ? parsed.hidden : null,
         items: parsed.items && typeof parsed.items === "object" ? parsed.items : {},
+        dirty: Boolean(parsed.dirty),
       };
     } catch (_) {
-      return { hidden: null, items: {} };
+      return { hidden: null, items: {}, dirty: false };
     }
   }
 
@@ -48,57 +64,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return map;
   }
 
-  function hydrateCheckboxesFromStorage() {
-    const saved = readLocalState();
-    const serverItems = {};
-    checkboxes.forEach((cb) => {
-      const key = cb.dataset.qaKey;
-      if (!key) return;
-      serverItems[key] = Boolean(cb.checked);
-      if (Object.prototype.hasOwnProperty.call(saved.items, key)) {
-        cb.checked = Boolean(saved.items[key]);
-      }
-    });
-
-    if (typeof saved.hidden === "boolean") {
-      setChecklistHidden(saved.hidden);
-    }
-
-    return { hidden: saved.hidden, items: { ...serverItems, ...saved.items } };
-  }
-
-  async function saveQaPatch(qaChecklistPayload) {
-    const current = readLocalState();
-    const mergedItems = {
-      ...getCurrentItemsMap(),
-      ...(current.items || {}),
-      ...(qaChecklistPayload.items || {}),
-    };
-    const nextHidden =
-      typeof qaChecklistPayload.hidden === "boolean"
-        ? qaChecklistPayload.hidden
-        : Boolean(card.hidden);
-
-    writeLocalState({ hidden: nextHidden, items: mergedItems });
-
-    if (!patternId) return;
-
-    const resp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        qa_checklist: {
-          hidden: nextHidden,
-          items: mergedItems,
-        },
-      }),
-    });
-    if (!resp.ok) {
-      console.warn("Failed to save QA checklist:", resp.status);
-    }
-  }
-
   function setChecklistHidden(isHidden) {
     card.hidden = isHidden;
     card.dataset.hidden = String(isHidden);
@@ -109,49 +74,180 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function syncUi({ autoHide = false } = {}) {
+  function syncUi() {
     const checkedCount = checkboxes.filter((cb) => cb.checked).length;
     const total = checkboxes.length;
-    if (progressEl) progressEl.textContent = `${checkedCount} / ${total}`;
-    if (reopenLink && reopenBar) {
+    const isComplete = total > 0 && checkedCount === total;
+
+    if (progressEl) {
+      progressEl.textContent = `${checkedCount} / ${total}`;
+      progressEl.classList.toggle("is-complete", isComplete);
+    }
+    if (reopenLink) {
       reopenLink.textContent = `Show Admin QA Checklist (${checkedCount} / ${total})`;
     }
+    card.classList.toggle("is-complete", isComplete);
+    reopenBar?.classList.toggle("is-complete", isComplete);
 
-    const allDone = total > 0 && checkedCount === total;
-    if (allDone && autoHide) {
-      setChecklistHidden(true);
-      saveQaPatch({
-        hidden: true,
-        items: getCurrentItemsMap(),
-      });
-    } else if (reopenBar) {
+    if (reopenBar) {
       reopenBar.hidden = !card.hidden;
     } else if (reopenLink) {
       reopenLink.hidden = !card.hidden;
     }
   }
 
+  function enqueueQaSave(qaChecklistPayload, { autoHideOnComplete = false } = {}) {
+    if (!patternId) return Promise.resolve(false);
+
+    const currentItems = getCurrentItemsMap();
+    const mergedItems = {
+      ...currentItems,
+      ...(qaChecklistPayload.items || {}),
+    };
+    const nextHidden =
+      typeof qaChecklistPayload.hidden === "boolean"
+        ? qaChecklistPayload.hidden
+        : Boolean(card.hidden);
+
+    dirty = true;
+    setStatus("Saving…", "is-dirty");
+    if (saveBtn) saveBtn.disabled = true;
+    writeLocalState({ hidden: nextHidden, items: mergedItems, dirty: true });
+
+    saveQueue = saveQueue.then(async () => {
+      inFlight += 1;
+      try {
+        const resp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            qa_checklist: {
+              hidden: nextHidden,
+              items: mergedItems,
+            },
+          }),
+        });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => "");
+          throw new Error(`Failed to save QA checklist (${resp.status}): ${text}`);
+        }
+
+        const total = checkboxes.length;
+        const checkedCount = Object.values(mergedItems).filter(Boolean).length;
+        let finalHidden = nextHidden;
+
+        if (autoHideOnComplete && total > 0 && checkedCount === total && !nextHidden) {
+          finalHidden = true;
+          setChecklistHidden(true);
+          syncUi();
+          const hideResp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({
+              qa_checklist: {
+                hidden: true,
+                items: mergedItems,
+              },
+            }),
+          });
+          if (!hideResp.ok) {
+            const text = await hideResp.text().catch(() => "");
+            throw new Error(`Failed to save QA auto-hide (${hideResp.status}): ${text}`);
+          }
+        }
+
+        dirty = false;
+        writeLocalState({ hidden: finalHidden, items: mergedItems, dirty: false });
+        setStatus("Saved", null);
+        return true;
+      } catch (err) {
+        console.warn(err);
+        setStatus("Save failed — retry", "is-error");
+        return false;
+      } finally {
+        inFlight -= 1;
+        if (saveBtn && inFlight === 0) saveBtn.disabled = false;
+      }
+    });
+
+    return saveQueue;
+  }
+
+  // Server-rendered checkboxes are the source of truth unless a prior save failed (dirty).
+  const saved = readLocalState();
+  if (saved.dirty) {
+    checkboxes.forEach((cb) => {
+      const key = cb.dataset.qaKey;
+      if (key && Object.prototype.hasOwnProperty.call(saved.items, key)) {
+        cb.checked = Boolean(saved.items[key]);
+      }
+    });
+    if (typeof saved.hidden === "boolean") {
+      setChecklistHidden(saved.hidden);
+    }
+    dirty = true;
+    setStatus("Unsaved local changes", "is-dirty");
+  } else {
+    writeLocalState({
+      hidden: Boolean(card.hidden),
+      items: getCurrentItemsMap(),
+      dirty: false,
+    });
+    setStatus("Saved", null);
+  }
+
   checkboxes.forEach((cb) => {
     cb.addEventListener("change", async () => {
       const key = cb.dataset.qaKey;
-      await saveQaPatch({ items: { [key]: cb.checked } });
-      syncUi({ autoHide: true });
+      const nextVal = Boolean(cb.checked);
+      syncUi();
+      const ok = await enqueueQaSave(
+        { items: key ? { [key]: nextVal } : getCurrentItemsMap() },
+        { autoHideOnComplete: true }
+      );
+      if (!ok && key) {
+        cb.checked = !nextVal;
+        syncUi();
+      }
     });
   });
 
-  hideBtn?.addEventListener("click", async () => {
-    setChecklistHidden(true);
-    await saveQaPatch({ hidden: true, items: getCurrentItemsMap() });
+  saveBtn?.addEventListener("click", () => {
+    enqueueQaSave({
+      hidden: Boolean(card.hidden),
+      items: getCurrentItemsMap(),
+    });
   });
 
-  reopenLink?.addEventListener("click", async (e) => {
+  hideBtn?.addEventListener("click", () => {
+    setChecklistHidden(true);
+    syncUi();
+    enqueueQaSave({
+      hidden: true,
+      items: getCurrentItemsMap(),
+    });
+  });
+
+  reopenLink?.addEventListener("click", (e) => {
     if (reopenLink.tagName === "A") {
       e.preventDefault();
     }
     setChecklistHidden(false);
-    await saveQaPatch({ hidden: false, items: getCurrentItemsMap() });
+    syncUi();
+    enqueueQaSave({
+      hidden: false,
+      items: getCurrentItemsMap(),
+    });
   });
 
-  hydrateCheckboxesFromStorage();
-  syncUi({ autoHide: false });
+  window.addEventListener("beforeunload", (e) => {
+    if (dirty || inFlight > 0) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+
+  syncUi();
 });
