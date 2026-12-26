@@ -119,9 +119,24 @@
       font-weight: 600;
       color: #374151;
     }
+
+    .req-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+    .req-item { border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.9rem 1rem; background: #f8fafc; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .req-status { display: inline-flex; align-items: center; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .req-status.pending { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .req-status.added { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .req-status.rejected { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+
+    #access-help-backdrop[hidden],
+    #access-help-modal[hidden] {
+      display: none;
+    }
   </style>
 </head>
-<body data-customer-id="{{ customer.id if customer else '' }}" data-view-as="{{ view_as or 'admin' }}">
+<body data-customer-id="{{ customer.id if customer else '' }}"
+      data-customer-email="{{ (customer.email or '') if customer else '' }}"
+      data-is-admin="{{ '1' if is_admin else '0' }}"
+      data-view-as="{{ view_as or 'admin' }}">
   {% include "partials/_site_header.html" %}
 
   <div class="page-wrap">
@@ -135,14 +150,14 @@
       </div>
       <div class="account-controls">
         {% if customer %}
-          <a href="/community/photos"
+          <a href="https://patterns.ashme5280.com/community/photos"
              class="toolbar-btn secondary"
              style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
             Community Gallery
           </a>
 
           {% if is_admin %}
-            <a href="/admin/moderation/photos"
+            <a href="https://patterns.ashme5280.com/admin/moderation/photos"
                class="toolbar-btn secondary"
                style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
               <span>Admin Photo Queue</span>
@@ -297,7 +312,7 @@
             Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
             <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
           </p>
-          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener">
+          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener noreferrer">
             View Membership Options
           </a>
         </div>
@@ -396,12 +411,331 @@
           <p class="meta">No patterns available in the catalog yet.</p>
         {% endif %}
       </div>
+
+      <!-- Customer view of their own submitted pattern access requests -->
+      <div class="card" id="my-access-requests-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+          <div>
+            <h2 style="margin:0; font-size:1.15rem;">My Pattern Access Requests</h2>
+            <div class="meta">Track orders you submitted for manual pattern unlocking</div>
+          </div>
+          <button type="button" class="toolbar-btn secondary" onclick="toggleAccessHelpModal(true)">
+            Submit Request
+          </button>
+        </div>
+        <ul id="my-access-requests-list" class="req-list">
+          <li class="meta">Loading your requests…</li>
+        </ul>
+      </div>
+
+      <!-- Admin-only review queue at the bottom of the admin page -->
+      {% if is_admin %}
+        <section class="card" id="admin-access-requests-section" aria-labelledby="admin-req-heading">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+            <div>
+              <h2 id="admin-req-heading" style="margin:0; font-size:1.15rem;">Pattern Access Requests (Admin Review)</h2>
+              <div class="meta">Review Ravelry, Etsy, and ashme5280.com order claims</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+              <select id="admin-req-filter" class="library-sort-select" onchange="renderAdminAccessRequests()">
+                <option value="all" selected>All Statuses</option>
+                <option value="unreviewed">Unreviewed</option>
+                <option value="processed_confirmed">Processed - Confirmed</option>
+                <option value="processed_rejected">Processed - Rejected</option>
+              </select>
+              <button type="button" class="toolbar-btn secondary" onclick="loadAccessRequests()">Refresh</button>
+            </div>
+          </div>
+          <ul id="admin-access-requests-list" class="req-list">
+            <li class="meta">Loading requests…</li>
+          </ul>
+        </section>
+      {% endif %}
     {% endif %}
+
+    <footer style="margin-top: 2rem; padding: 1rem 0.25rem; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; font-size: 0.88rem; color: #6b7280;">
+      <span>ashme5280 Pattern Customizer</span>
+      <button type="button"
+              class="toolbar-btn secondary"
+              onclick="toggleAccessHelpModal(true)">
+        Missing a purchased pattern? Request access help
+      </button>
+    </footer>
+  </div>
+
+  <div id="access-help-backdrop"
+       hidden
+       onclick="toggleAccessHelpModal(false)"
+       style="position:fixed; inset:0; background:rgba(15,23,42,0.45); z-index:1050;"></div>
+
+  <div id="access-help-modal"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="access-help-title"
+       hidden
+       style="position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(480px,92vw); max-height:90vh; overflow-y:auto; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.5rem; box-shadow:0 20px 45px rgba(0,0,0,0.22); z-index:1060;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin-bottom:0.75rem;">
+      <h2 id="access-help-title" style="margin:0; font-size:1.15rem;">Pattern Access Help</h2>
+      <button type="button" class="toolbar-btn secondary" aria-label="Close help form" onclick="toggleAccessHelpModal(false)">✕</button>
+    </div>
+    <p class="meta" style="margin-top:0; margin-bottom:1rem;">
+      Purchased a pattern and don't see it unlocked yet? Send your order details below.
+    </p>
+
+    <form id="pattern-access-help-form" onsubmit="submitPatternAccessHelp(event)" style="display:grid; gap:0.8rem;">
+      <label style="display:grid; gap:0.25rem; font-size:0.88rem; font-weight:600;">
+        Name
+        <input type="text" name="name" class="input-text" required autocomplete="name" />
+      </label>
+
+      <label style="display:grid; gap:0.25rem; font-size:0.88rem; font-weight:600;">
+        Email
+        <input type="email" name="email" class="input-text" required autocomplete="email"
+               value="{{ customer.email if customer else '' }}" />
+      </label>
+
+      <label style="display:grid; gap:0.25rem; font-size:0.88rem; font-weight:600;">
+        Where did you purchase?
+        <select name="purchase_source" class="input-text" required>
+          <option value="" selected disabled>Select where you purchased</option>
+          <option value="Ravelry">Ravelry</option>
+          <option value="Etsy">Etsy</option>
+          <option value="ashme5280.com">ashme5280.com</option>
+        </select>
+      </label>
+
+      <label style="display:grid; gap:0.25rem; font-size:0.88rem; font-weight:600;">
+        Order #
+        <input type="text" name="order_number" class="input-text" required placeholder="e.g. #1042 or Ravelry receipt #" />
+      </label>
+
+      <label style="display:grid; gap:0.25rem; font-size:0.88rem; font-weight:600;">
+        Notes
+        <textarea name="notes" class="input-text" rows="3" placeholder="Pattern name, SKU, or anything else to help match your order"></textarea>
+      </label>
+
+      <div style="display:flex; justify-content:flex-end; align-items:center; gap:0.65rem; flex-wrap:wrap; margin-top:0.25rem;">
+        <button type="button" class="toolbar-btn secondary" onclick="toggleAccessHelpModal(false)">Cancel</button>
+        <button type="submit" class="toolbar-btn">Submit Help Request</button>
+      </div>
+      <div id="access-help-status" class="meta" aria-live="polite"></div>
+    </form>
   </div>
 
   <script>
     const CURRENT_CUSTOMER_ID = document.body.dataset.customerId || '';
+    const CURRENT_CUSTOMER_EMAIL = (document.body.dataset.customerEmail || '').toLowerCase();
+    const IS_ADMIN_PAGE = document.body.dataset.isAdmin === '1';
     let serverProgressSummary = null;
+    let accessRequestsCache = [];
+
+    function normalizeRequestStatus(raw) {
+      const val = String(raw || 'unreviewed').toLowerCase().trim();
+      if (val === 'processed_confirmed' || val === 'processed - confirmed' || val === 'confirmed') {
+        return 'processed_confirmed';
+      }
+      if (val === 'processed_rejected' || val === 'processed - rejected' || val === 'rejected') {
+        return 'processed_rejected';
+      }
+      return 'unreviewed';
+    }
+
+    function customerStatusDisplay(status) {
+      const normalized = normalizeRequestStatus(status);
+      if (normalized === 'processed_confirmed') {
+        return { label: 'Added!', cls: 'added' };
+      }
+      if (normalized === 'processed_rejected') {
+        return { label: 'No matching order', cls: 'rejected' };
+      }
+      return { label: 'Pending', cls: 'pending' };
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMyAccessRequests() {
+      const listEl = document.getElementById('my-access-requests-list');
+      if (!listEl) return;
+
+      const mine = accessRequestsCache.filter(r => {
+        if (CURRENT_CUSTOMER_ID && r.customer_id && String(r.customer_id) === String(CURRENT_CUSTOMER_ID)) {
+          return true;
+        }
+        return CURRENT_CUSTOMER_EMAIL && String(r.email || '').toLowerCase() === CURRENT_CUSTOMER_EMAIL;
+      });
+
+      if (!mine.length) {
+        listEl.innerHTML = '<li class="meta">You have no submitted pattern access requests.</li>';
+        return;
+      }
+
+      listEl.innerHTML = mine.map(r => {
+        const disp = customerStatusDisplay(r.status);
+        return `
+          <li class="req-item">
+            <div>
+              <strong>${escapeHtml(r.purchase_source)}</strong> · Order #${escapeHtml(r.order_number)}
+              ${r.notes ? `<div class="meta">${escapeHtml(r.notes)}</div>` : ''}
+            </div>
+            <span class="req-status ${disp.cls}">${escapeHtml(disp.label)}</span>
+          </li>
+        `;
+      }).join('');
+    }
+
+    function renderAdminAccessRequests() {
+      const listEl = document.getElementById('admin-access-requests-list');
+      if (!listEl || !IS_ADMIN_PAGE) return;
+
+      const filterVal = document.getElementById('admin-req-filter')?.value || 'all';
+      const rows = accessRequestsCache.filter(r => {
+        const st = normalizeRequestStatus(r.status);
+        return filterVal === 'all' || st === filterVal;
+      });
+
+      if (!rows.length) {
+        listEl.innerHTML = '<li class="meta">No access requests in this filter.</li>';
+        return;
+      }
+
+      listEl.innerHTML = rows.map(r => {
+        const st = normalizeRequestStatus(r.status);
+        const reqId = escapeHtml(r.id);
+        return `
+          <li class="req-item">
+            <div style="min-width: 240px; flex: 1;">
+              <div><strong>${escapeHtml(r.name)}</strong> <span class="meta">&lt;${escapeHtml(r.email)}&gt;</span></div>
+              <div class="meta">${escapeHtml(r.purchase_source)} · Order #${escapeHtml(r.order_number)}</div>
+              ${r.notes ? `<div class="meta" style="margin-top:0.25rem;">Notes: ${escapeHtml(r.notes)}</div>` : ''}
+            </div>
+            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+              <select aria-label="Status for order ${escapeHtml(r.order_number)}"
+                      class="view-as-select"
+                      onchange="updateAccessRequestStatus('${reqId}', this.value)">
+                <option value="unreviewed" ${st === 'unreviewed' ? 'selected' : ''}>Unreviewed</option>
+                <option value="processed_confirmed" ${st === 'processed_confirmed' ? 'selected' : ''}>Processed - Confirmed</option>
+                <option value="processed_rejected" ${st === 'processed_rejected' ? 'selected' : ''}>Processed - Rejected</option>
+              </select>
+            </div>
+          </li>
+        `;
+      }).join('');
+    }
+
+    async function loadAccessRequests() {
+      if (!CURRENT_CUSTOMER_ID && !CURRENT_CUSTOMER_EMAIL) return;
+      const endpoint = IS_ADMIN_PAGE
+        ? '/api/admin/support/pattern-access'
+        : '/api/support/pattern-access/mine';
+
+      try {
+        const resp = await fetch(endpoint, { credentials: 'include' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        accessRequestsCache = Array.isArray(data) ? data : (data.items || []);
+      } catch (_) {
+        accessRequestsCache = [];
+      }
+      renderMyAccessRequests();
+      renderAdminAccessRequests();
+    }
+
+    async function updateAccessRequestStatus(requestId, status) {
+      const normalized = normalizeRequestStatus(status);
+      try {
+        const resp = await fetch(`/api/admin/support/pattern-access/${encodeURIComponent(requestId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ status: normalized }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const target = accessRequestsCache.find(r => String(r.id) === String(requestId));
+        if (target) target.status = normalized;
+        renderMyAccessRequests();
+        renderAdminAccessRequests();
+      } catch (_) {
+        await loadAccessRequests();
+      }
+    }
+
+    function toggleAccessHelpModal(open) {
+      const modal = document.getElementById("access-help-modal");
+      const backdrop = document.getElementById("access-help-backdrop");
+      if (!modal || !backdrop) return;
+      modal.hidden = !open;
+      backdrop.hidden = !open;
+      if (open) {
+        modal.querySelector('input[name="name"]')?.focus();
+      }
+    }
+
+    async function submitPatternAccessHelp(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const statusEl = document.getElementById("access-help-status");
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const payload = {
+        name: form.name.value.trim(),
+        email: form.email.value.trim(),
+        purchase_source: form.purchase_source.value,
+        order_number: form.order_number.value.trim(),
+        notes: form.notes.value.trim(),
+        customer_id: CURRENT_CUSTOMER_ID || null,
+        status: 'unreviewed',
+      };
+
+      if (statusEl) {
+        statusEl.textContent = "Submitting...";
+        statusEl.style.color = "#4b5563";
+      }
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const resp = await fetch("/api/support/pattern-access", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          throw new Error(err.detail || `Request failed (${resp.status})`);
+        }
+        const created = await resp.json().catch(() => null);
+        accessRequestsCache.unshift(created || {
+          id: String(Date.now()),
+          ...payload,
+        });
+        renderMyAccessRequests();
+        renderAdminAccessRequests();
+        form.reset();
+        if (CURRENT_CUSTOMER_EMAIL && form.email) {
+          form.email.value = CURRENT_CUSTOMER_EMAIL;
+        }
+        if (statusEl) {
+          statusEl.textContent = "Submitted! Status is now Pending while reviewed.";
+          statusEl.style.color = "#047857";
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = err.message || "Could not submit request. Please try again.";
+          statusEl.style.color = "#b91c1c";
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") toggleAccessHelpModal(false);
+    });
 
     async function saveLibraryTutorial(event) {
       event.preventDefault();
@@ -486,10 +820,10 @@
       const isFree = item.dataset.isFree === '1';
       const canOpen = item.dataset.canOpen === '1';
 
-      if (progress.hasProgress) return 1; // 1. > 0% progress
-      if (isFree) return 2;                // 2. Free (no tier)
-      if (canOpen) return 3;               // 3. Accessible / purchased SKUs
-      return 4;                            // 4. Purchase required / locked
+      if (progress.hasProgress) return 1;
+      if (isFree) return 2;
+      if (canOpen) return 3;
+      return 4;
     }
 
     function matchesSortFilter(item, sortMode, progress) {
@@ -623,6 +957,7 @@
 
     filterAndSortLibrary();
     hydrateLibraryProgressFromServer();
+    loadAccessRequests();
   </script>
 </body>
 </html>
