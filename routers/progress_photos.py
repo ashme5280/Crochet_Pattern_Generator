@@ -50,6 +50,8 @@ templates = Jinja2Templates(directory="templates")
 router = APIRouter(tags=["progress-photos"])
 audit_logger = logging.getLogger("ashme5280.admin_audit")
 
+SHARE_BASE_URL = "https://patterns.ashme5280.com"
+
 
 class ProgressPhotoOut(BaseModel):
     id: uuid.UUID
@@ -64,6 +66,7 @@ class ProgressPhotoOut(BaseModel):
     moderation_status: ModerationStatus
     rejection_reason: str | None = None
     image_url: str
+    share_url: str | None = None
     created_at: datetime
 
 
@@ -92,6 +95,15 @@ def _member_byline(customer: ShopifyCustomer | None) -> str:
     return customer.gallery_byline(is_uploader_admin=is_admin_customer(customer))
 
 
+def _build_share_url(photo: ProgressPhoto) -> str | None:
+    if (
+        photo.visibility == PhotoVisibility.PUBLIC
+        and photo.moderation_status == ModerationStatus.APPROVED
+    ):
+        return f"{SHARE_BASE_URL}/community/photos?pattern_id={photo.pattern_id}#photo-{photo.id}"
+    return None
+
+
 def _to_photo_out(
     photo: ProgressPhoto,
     storage: PhotoStorageBackend,
@@ -111,6 +123,7 @@ def _to_photo_out(
         moderation_status=photo.moderation_status,
         rejection_reason=photo.rejection_reason,
         image_url=storage.generate_read_url(photo.storage_key),
+        share_url=_build_share_url(photo),
         created_at=photo.created_at,
     )
 
@@ -319,6 +332,7 @@ async def community_photos_page(
             "photo_kind": p.photo_kind.value,
             "row_number": p.row_number,
             "image_url": storage.generate_read_url(p.storage_key),
+            "share_url": _build_share_url(p),
             "created_at": p.created_at,
         }
         for p in rows
@@ -355,392 +369,4 @@ async def admin_photo_moderation_page(
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Admin-only page for approving pending public photos and auditing all uploads for abuse."""
-    patterns_res = await db.execute(select(Pattern).order_by(Pattern.title))
-    patterns = patterns_res.scalars().all()
-
-    queue_stmt = (
-        select(ProgressPhoto)
-        .options(
-            joinedload(ProgressPhoto.customer),
-            joinedload(ProgressPhoto.pattern),
-        )
-        .where(
-            ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
-            ProgressPhoto.moderation_status == ModerationStatus.PENDING,
-        )
-        .order_by(ProgressPhoto.created_at)
-    )
-    queue_res = await db.execute(queue_stmt)
-    pending_rows = queue_res.scalars().all()
-
-    audit_rows: list[ProgressPhoto] = []
-    if tab == "audit":
-        audit_stmt = (
-            select(ProgressPhoto)
-            .options(
-                joinedload(ProgressPhoto.customer),
-                joinedload(ProgressPhoto.pattern),
-            )
-            .order_by(desc(ProgressPhoto.created_at))
-            .limit(150)
-        )
-        if customer_id is not None:
-            audit_stmt = audit_stmt.where(ProgressPhoto.customer_id == customer_id)
-        if pattern_id is not None:
-            audit_stmt = audit_stmt.where(ProgressPhoto.pattern_id == pattern_id)
-        if visibility is not None:
-            audit_stmt = audit_stmt.where(ProgressPhoto.visibility == visibility)
-        if photo_kind is not None:
-            audit_stmt = audit_stmt.where(ProgressPhoto.photo_kind == photo_kind)
-
-        audit_res = await db.execute(audit_stmt)
-        audit_rows = audit_res.scalars().all()
-
-        audit_logger.warning(
-            "ADMIN_MODERATION_PAGE_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s filter_photo_kind=%s count=%s",
-            admin_customer.id,
-            customer_id,
-            pattern_id,
-            visibility.value if visibility else None,
-            photo_kind.value if photo_kind else None,
-            len(audit_rows),
-        )
-
-    def _serialize_admin(p: ProgressPhoto) -> dict:
-        return {
-            "id": str(p.id),
-            "pattern_id": str(p.pattern_id),
-            "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
-            "customer_id": p.customer_id,
-            "author_label": _member_byline(p.customer),
-            "author_name": (
-                (p.customer.display_name or p.customer.email)
-                if p.customer
-                else f"Member #{p.customer_id}"
-            ),
-            "author_email": p.customer.email if p.customer else None,
-            "caption": p.caption,
-            "photo_kind": p.photo_kind.value,
-            "row_number": p.row_number,
-            "visibility": p.visibility.value,
-            "moderation_status": p.moderation_status.value,
-            "rejection_reason": p.rejection_reason,
-            "image_url": storage.generate_read_url(p.storage_key),
-            "created_at": p.created_at,
-        }
-
-    view_ctx = await get_view_context(request, admin_customer)
-
-    return templates.TemplateResponse(
-        request=request,
-        name="admin_photo_moderation.html",
-        context={
-            "customer": admin_customer,
-            "actual_is_admin": view_ctx["actual_is_admin"],
-            "view_as": view_ctx["view_as"],
-            "effective_is_member": view_ctx["effective_is_member"],
-            "is_admin": view_ctx["effective_is_admin"],
-            "tab": tab,
-            "patterns": patterns,
-            "pending_photos": [_serialize_admin(p) for p in pending_rows],
-            "audit_photos": [_serialize_admin(p) for p in audit_rows],
-            "filter_customer_id": customer_id if customer_id is not None else "",
-            "filter_pattern_id": str(pattern_id) if pattern_id else "",
-            "filter_visibility": visibility.value if visibility else "",
-            "filter_photo_kind": photo_kind.value if photo_kind else "",
-        },
-    )
-
-
-@router.patch("/api/progress-photos/{photo_id}/visibility", response_model=ProgressPhotoOut)
-async def update_my_photo_visibility(
-    photo_id: uuid.UUID,
-    payload: VisibilityUpdateRequest,
-    customer: ShopifyCustomer = Depends(get_current_customer),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.id == photo_id))
-    photo = res.scalar_one_or_none()
-    if not photo or photo.customer_id != customer.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
-
-    photo.visibility = payload.visibility
-    if payload.visibility == PhotoVisibility.PUBLIC:
-        photo.moderation_status = ModerationStatus.PENDING
-        photo.reviewed_by_admin_id = None
-        photo.reviewed_at = None
-        photo.rejection_reason = None
-    else:
-        photo.moderation_status = ModerationStatus.NOT_APPLICABLE
-
-    db.add(photo)
-    await db.commit()
-    await db.refresh(photo)
-    return _to_photo_out(photo, storage, author_name=_member_byline(customer))
-
-
-@router.patch("/api/progress-photos/{photo_id}/kind", response_model=ProgressPhotoOut)
-async def update_my_photo_kind(
-    photo_id: uuid.UUID,
-    payload: PhotoKindUpdateRequest,
-    customer: ShopifyCustomer = Depends(get_current_customer),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.id == photo_id))
-    photo = res.scalar_one_or_none()
-    if not photo or photo.customer_id != customer.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
-
-    photo.photo_kind = payload.photo_kind
-    if payload.photo_kind == PhotoKind.FINISHED:
-        photo.row_number = None
-
-    db.add(photo)
-    await db.commit()
-    await db.refresh(photo)
-    return _to_photo_out(photo, storage, author_name=_member_byline(customer))
-
-
-@router.delete("/api/progress-photos/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_progress_photo(
-    photo_id: uuid.UUID,
-    customer: ShopifyCustomer = Depends(get_current_customer),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.id == photo_id))
-    photo = res.scalar_one_or_none()
-    if not photo:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
-
-    admin = is_admin_customer(customer)
-    if photo.customer_id != customer.id and not admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-
-    if admin and photo.customer_id != customer.id:
-        audit_logger.warning(
-            "ADMIN_PHOTO_DELETE admin_id=%s photo_id=%s owner_id=%s visibility=%s",
-            customer.id,
-            photo.id,
-            photo.customer_id,
-            photo.visibility.value,
-        )
-
-    storage.delete_object(photo.storage_key)
-    await db.delete(photo)
-    await db.commit()
-
-
-@router.get("/api/admin/progress-photos/queue", response_model=list[ProgressPhotoOut])
-async def admin_list_pending_photos(
-    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    stmt = (
-        select(ProgressPhoto)
-        .options(joinedload(ProgressPhoto.customer))
-        .where(
-            ProgressPhoto.visibility == PhotoVisibility.PUBLIC,
-            ProgressPhoto.moderation_status == ModerationStatus.PENDING,
-        )
-        .order_by(ProgressPhoto.created_at)
-    )
-    res = await db.execute(stmt)
-    photos = res.scalars().all()
-    return [
-        _to_photo_out(
-            p,
-            storage,
-            author_name=_member_byline(p.customer),
-            uploader_email=p.customer.email if p.customer else None,
-        )
-        for p in photos
-    ]
-
-
-@router.post("/api/admin/progress-photos/{photo_id}/moderate", response_model=ProgressPhotoOut)
-async def admin_moderate_photo(
-    photo_id: uuid.UUID,
-    payload: ModeratePhotoRequest,
-    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    stmt = (
-        select(ProgressPhoto)
-        .options(joinedload(ProgressPhoto.customer))
-        .where(ProgressPhoto.id == photo_id)
-    )
-    res = await db.execute(stmt)
-    photo = res.scalar_one_or_none()
-    if not photo:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
-
-    photo.reviewed_by_admin_id = admin_customer.id
-    photo.reviewed_at = datetime.now(timezone.utc)
-
-    if payload.action == "approve":
-        photo.visibility = PhotoVisibility.PUBLIC
-        photo.moderation_status = ModerationStatus.APPROVED
-        photo.rejection_reason = None
-    else:
-        photo.moderation_status = ModerationStatus.REJECTED
-        photo.rejection_reason = (payload.rejection_reason or "").strip() or None
-
-    audit_logger.info(
-        "ADMIN_PHOTO_MODERATE admin_id=%s photo_id=%s action=%s status=%s",
-        admin_customer.id,
-        photo.id,
-        payload.action,
-        photo.moderation_status.value,
-    )
-
-    db.add(photo)
-    await db.commit()
-    await db.refresh(photo)
-    return _to_photo_out(
-        photo,
-        storage,
-        author_name=_member_byline(photo.customer),
-        uploader_email=photo.customer.email if photo.customer else None,
-    )
-
-
-@router.get("/api/admin/progress-photos/audit", response_model=list[ProgressPhotoOut])
-async def admin_audit_all_photos(
-    customer_id: int | None = None,
-    pattern_id: uuid.UUID | None = None,
-    visibility: PhotoVisibility | None = None,
-    photo_kind: PhotoKind | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    stmt = select(ProgressPhoto).options(joinedload(ProgressPhoto.customer))
-    if customer_id is not None:
-        stmt = stmt.where(ProgressPhoto.customer_id == customer_id)
-    if pattern_id is not None:
-        stmt = stmt.where(ProgressPhoto.pattern_id == pattern_id)
-    if visibility is not None:
-        stmt = stmt.where(ProgressPhoto.visibility == visibility)
-    if photo_kind is not None:
-        stmt = stmt.where(ProgressPhoto.photo_kind == photo_kind)
-
-    stmt = stmt.order_by(desc(ProgressPhoto.created_at)).limit(limit)
-    res = await db.execute(stmt)
-    photos = res.scalars().all()
-
-    audit_logger.warning(
-        "ADMIN_PHOTO_AUDIT admin_id=%s filter_customer_id=%s filter_pattern_id=%s filter_visibility=%s filter_photo_kind=%s count=%s",
-        admin_customer.id,
-        customer_id,
-        pattern_id,
-        visibility.value if visibility else None,
-        photo_kind.value if photo_kind else None,
-        len(photos),
-    )
-
-    return [
-        _to_photo_out(
-            p,
-            storage,
-            author_name=_member_byline(p.customer),
-            uploader_email=p.customer.email if p.customer else None,
-        )
-        for p in photos
-    ]
-
-
-@router.get("/api/progress-photos/media/{storage_key:path}")
-async def serve_progress_photo_media(
-    storage_key: str,
-    customer: ShopifyCustomer = Depends(get_current_customer),
-    db: AsyncSession = Depends(get_db),
-    storage: PhotoStorageBackend = Depends(get_photo_storage),
-):
-    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.storage_key == storage_key))
-    photo = res.scalar_one_or_none()
-
-    admin = is_admin_customer(customer)
-    is_owner = photo is not None and photo.customer_id == customer.id
-    is_approved_public = (
-        photo is not None
-        and photo.visibility == PhotoVisibility.PUBLIC
-        and photo.moderation_status == ModerationStatus.APPROVED
-    )
-
-    is_accessible_pattern_media = False
-    if not (is_owner or admin or is_approved_public):
-        patterns_res = await db.execute(select(Pattern))
-        for p in patterns_res.scalars().all():
-            if not can_access_pattern(customer, p):
-                continue
-            profile_key = getattr(p, "effective_profile_photo_key", None)
-            gallery_keys = getattr(p, "effective_gallery_photo_keys", None) or []
-            if storage_key == profile_key or storage_key in gallery_keys:
-                is_accessible_pattern_media = True
-                break
-
-    if not (is_owner or admin or is_approved_public or is_accessible_pattern_media):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    if admin and not is_owner and not is_approved_public and not is_accessible_pattern_media:
-        audit_logger.warning(
-            "ADMIN_PRIVATE_MEDIA_VIEW admin_id=%s photo_id=%s owner_id=%s visibility=%s",
-            customer.id,
-            photo.id if photo else None,
-            photo.customer_id if photo else None,
-            photo.visibility.value if photo else None,
-        )
-
-    if isinstance(storage, LocalDevPhotoStorage):
-        file_path = storage._resolve_safe(storage_key)
-        if not file_path.exists():
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File missing on disk")
-        return FileResponse(
-            path=file_path,
-            media_type="image/webp",
-            headers={"Cache-Control": "private, max-age=300"},
-        )
-
-    presigned_url = storage.generate_read_url(storage_key, expires_in=PRESIGNED_URL_TTL_SECONDS)
-    if presigned_url.startswith(("http://", "https://")):
-        return RedirectResponse(url=presigned_url, status_code=307)
-
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Media streaming is not configured for this storage backend.",
-    )
-
-
-@router.post("/api/me/gallery-nickname")
-async def update_my_gallery_nickname(
-    payload: GalleryNicknameRequest,
-    customer: ShopifyCustomer = Depends(get_current_customer),
-    db: AsyncSession = Depends(get_db),
-):
-    cleaned_nickname = (payload.community_nickname or "").strip() or None
-
-    if payload.show_nickname_in_gallery and not cleaned_nickname:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please enter a visual nickname before enabling gallery nickname display.",
-        )
-
-    customer.community_nickname = cleaned_nickname
-    customer.show_nickname_in_gallery = payload.show_nickname_in_gallery
-
-    db.add(customer)
-    await db.commit()
-    await db.refresh(customer)
-
-    return {
-        "community_nickname": customer.community_nickname,
-        "show_nickname_in_gallery": customer.show_nickname_in_gallery,
-        "preview_byline": customer.gallery_byline(is_uploader_admin=is_admin_customer(customer)),
-    }
+    """Admin-only page for approving pending public photos

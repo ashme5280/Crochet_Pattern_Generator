@@ -148,4 +148,64 @@
       }
     }
   </style>
+
+  <script>
+    (function () {
+      const reopenBar = document.getElementById('admin-qa-reopen-bar');
+      const reopenLink = document.getElementById('admin-qa-reopen-link');
+      const card = document.getElementById('admin-qa-checklist');
+      const hideBtn = document.getElementById('admin-qa-hide-btn');
+      const progressEl = document.getElementById('admin-qa-progress');
+      if (!card || !reopenBar || !reopenLink) return;
+
+      const patternId = card.dataset.patternId;
+      const checkboxes = Array.from(card.querySelectorAll('.js-qa-item'));
+      const totalCount = checkboxes.length;
+
+      function updateProgressText() {
+        const checked = checkboxes.filter(cb => cb.checked).length;
+        if (progressEl) progressEl.textContent = `${checked} / ${totalCount}`;
+        if (reopenLink) reopenLink.textContent = `Show Admin QA Checklist (${checked} / ${totalCount})`;
+      }
+
+      async function saveQaPatch(patch) {
+        if (!patternId) return;
+        try {
+          await fetch(`/api/admin/patterns/${patternId}/overrides`, {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qa_checklist: patch }),
+          });
+        } catch (err) {
+          console.error('Failed to save QA checklist:', err);
+        }
+      }
+
+      reopenLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        card.hidden = false;
+        card.dataset.hidden = 'false';
+        reopenBar.hidden = true;
+        saveQaPatch({ hidden: false });
+      });
+
+      hideBtn?.addEventListener('click', () => {
+        card.hidden = true;
+        card.dataset.hidden = 'true';
+        reopenBar.hidden = false;
+        saveQaPatch({ hidden: true });
+      });
+
+      checkboxes.forEach(cb => {
+        cb.addEventListener('change', () => {
+          updateProgressText();
+          const key = cb.dataset.qaKey;
+          if (key) {
+            saveQaPatch({ items: { [key]: cb.checked } });
+          }
+        });
+      });
+    })();
+  </script>
 {% endif %}
