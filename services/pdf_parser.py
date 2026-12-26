@@ -254,7 +254,7 @@ _SINGLE_COLOR_RUN_RE = re.compile(
 )
 
 _TRAILING_QUALIFIER_RE = re.compile(
-    r"\s*\((?:blo|flo|tbl)(?:\s+(?:sc|hdc|dc|tr))?|(?:sc|hdc|dc|tr)\)\s*$",
+    r"\s*\((?:(?:blo|flo|tbl)(?:\s+(?:sc|hdc|dc|tr))?|(?:sc|hdc|dc|tr))\)\s*$",
     re.IGNORECASE,
 )
 
@@ -395,6 +395,7 @@ def _parse_single_color_run(
     qualifier: str | None = None,
 ) -> StitchToken:
     color_clean = _TRAILING_QUALIFIER_RE.sub("", raw_color or "")
+    color_clean = re.sub(r"\s*\([^)]*\)\s*$", "", color_clean)
     color_clean = " ".join(color_clean.split()).strip(" .;")
     color_clean = _COLOR_TYPO_MAP.get(color_clean.lower(), color_clean)
     count = int(count_str) if count_str else 1
