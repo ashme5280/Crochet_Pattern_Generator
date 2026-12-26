@@ -24,7 +24,7 @@
   {% set qa_hidden = qa_data.get("hidden", false) or all_done %}
 
   <div id="admin-qa-reopen-bar"
-       class="admin-qa-reopen-bar"
+       class="admin-qa-reopen-bar{% if all_done %} is-complete{% endif %}"
        {% if not qa_hidden %}hidden{% endif %}>
     <a href="#admin-qa-checklist"
        id="admin-qa-reopen-link"
@@ -34,14 +34,14 @@
   </div>
 
   <section id="admin-qa-checklist"
-           class="admin-qa-card"
+           class="admin-qa-card{% if all_done %} is-complete{% endif %}"
            data-pattern-id="{{ pattern.id }}"
            data-hidden="{{ 'true' if qa_hidden else 'false' }}"
            {% if qa_hidden %}hidden{% endif %}>
     <div class="admin-qa-header">
       <div class="admin-qa-title-group">
         <strong>Admin QA Checklist</strong>
-        <span id="admin-qa-progress" class="admin-qa-progress">{{ ns.checked_count }} / {{ tasks|length }}</span>
+        <span id="admin-qa-progress" class="admin-qa-progress{% if all_done %} is-complete{% endif %}">{{ ns.checked_count }} / {{ tasks|length }}</span>
       </div>
       <button type="button" id="admin-qa-hide-btn" class="toolbar-btn secondary">Hide</button>
     </div>
@@ -74,11 +74,18 @@
     .admin-qa-reopen-bar[hidden] {
       display: none;
     }
+    .admin-qa-reopen-bar.is-complete {
+      background: #dcfce7;
+      border-color: #16a34a;
+    }
     .admin-qa-reopen-link {
       font-size: 0.875rem;
       font-weight: 600;
       color: #854d0e;
       text-decoration: underline;
+    }
+    .admin-qa-reopen-bar.is-complete .admin-qa-reopen-link {
+      color: #166534;
     }
     .admin-qa-card {
       margin: 0.5rem 0 0.85rem;
@@ -91,6 +98,11 @@
     .admin-qa-card[hidden] {
       display: none;
     }
+    .admin-qa-card.is-complete {
+      background: #f0fdf4;
+      border-color: #16a34a;
+      box-shadow: 0 1px 2px rgba(22, 101, 52, 0.12);
+    }
     .admin-qa-header {
       display: flex;
       align-items: center;
@@ -100,11 +112,17 @@
       padding-bottom: 0.45rem;
       border-bottom: 1px solid #fde047;
     }
+    .admin-qa-card.is-complete .admin-qa-header {
+      border-bottom-color: #86efac;
+    }
     .admin-qa-title-group {
       display: flex;
       align-items: center;
       gap: 0.5rem;
       color: #713f12;
+    }
+    .admin-qa-card.is-complete .admin-qa-title-group {
+      color: #14532d;
     }
     .admin-qa-progress {
       font-size: 0.82rem;
@@ -113,6 +131,11 @@
       border-radius: 999px;
       background: #fef08a;
       color: #854d0e;
+    }
+    .admin-qa-progress.is-complete,
+    .admin-qa-card.is-complete .admin-qa-progress {
+      background: #bbf7d0;
+      color: #166534;
     }
     .admin-qa-list {
       list-style: none;
@@ -164,48 +187,73 @@
 
       function updateProgressText() {
         const checked = checkboxes.filter(cb => cb.checked).length;
-        if (progressEl) progressEl.textContent = `${checked} / ${totalCount}`;
-        if (reopenLink) reopenLink.textContent = `Show Admin QA Checklist (${checked} / ${totalCount})`;
+        const isComplete = totalCount > 0 && checked === totalCount;
+        if (progressEl) {
+          progressEl.textContent = `${checked} / ${totalCount}`;
+          progressEl.classList.toggle('is-complete', isComplete);
+        }
+        if (reopenLink) {
+          reopenLink.textContent = `Show Admin QA Checklist (${checked} / ${totalCount})`;
+        }
+        card.classList.toggle('is-complete', isComplete);
+        reopenBar.classList.toggle('is-complete', isComplete);
       }
 
       async function saveQaPatch(patch) {
-        if (!patternId) return;
-        try {
-          await fetch(`/api/admin/patterns/${patternId}/overrides`, {
-            method: 'PATCH',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ qa_checklist: patch }),
-          });
-        } catch (err) {
-          console.error('Failed to save QA checklist:', err);
+        if (!patternId) return false;
+        const resp = await fetch(`/api/admin/patterns/${patternId}/overrides`, {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qa_checklist: patch }),
+        });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => '');
+          throw new Error(`QA save failed (${resp.status}): ${text}`);
         }
+        return true;
       }
 
-      reopenLink.addEventListener('click', (e) => {
+      reopenLink.addEventListener('click', async (e) => {
         e.preventDefault();
         card.hidden = false;
         card.dataset.hidden = 'false';
         reopenBar.hidden = true;
-        saveQaPatch({ hidden: false });
+        try {
+          await saveQaPatch({ hidden: false });
+        } catch (err) {
+          console.error(err);
+        }
       });
 
-      hideBtn?.addEventListener('click', () => {
+      hideBtn?.addEventListener('click', async () => {
         card.hidden = true;
         card.dataset.hidden = 'true';
         reopenBar.hidden = false;
-        saveQaPatch({ hidden: true });
+        try {
+          await saveQaPatch({ hidden: true });
+        } catch (err) {
+          console.error(err);
+        }
       });
 
       checkboxes.forEach(cb => {
-        cb.addEventListener('change', () => {
-          updateProgressText();
+        cb.addEventListener('change', async () => {
+          const nextVal = cb.checked;
           const key = cb.dataset.qaKey;
-          if (key) {
-            saveQaPatch({ items: { [key]: cb.checked } });
+          updateProgressText();
+          if (!key) return;
+          try {
+            await saveQaPatch({ items: { [key]: nextVal } });
+          } catch (err) {
+            console.error(err);
+            cb.checked = !nextVal;
+            updateProgressText();
           }
         });
       });
+
+      updateProgressText();
     })();
   </script>
 {% endif %}
