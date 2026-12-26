@@ -1,8 +1,21 @@
 {% macro render_badge(tok, end_sts, color_map, default_stitch) %}
   {% set c = color_map.get((tok.color or '').lower()) %}
   {% set color_key = (c.name if c else (tok.color or '')).lower() %}
-  {% set current_st = (((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value) | lower | trim %}
-  {% set norm_default = (default_stitch or '') | lower | replace('  ', ' ') | trim %}
+  {% set current_st = (((tok.loop.value ~ ' ') if tok.loop.value != 'both' else '') ~ tok.code.value) | lower | replace('  ', ' ') | trim %}
+
+  {% set raw_default = (default_stitch or '') | lower | replace('  ', ' ') | trim %}
+  {% if 'back loop only' in raw_default and 'single crochet' in raw_default %}
+    {% set norm_default = 'blo sc' %}
+  {% elif 'back loop only' in raw_default and 'double crochet' in raw_default %}
+    {% set norm_default = 'blo dc' %}
+  {% elif 'front loop only' in raw_default and 'single crochet' in raw_default %}
+    {% set norm_default = 'flo sc' %}
+  {% elif 'front loop only' in raw_default and 'double crochet' in raw_default %}
+    {% set norm_default = 'flo dc' %}
+  {% else %}
+    {% set norm_default = raw_default %}
+  {% endif %}
+
   {% set is_default = norm_default != '' and (current_st == norm_default) %}
   {% set badge_color_text = (c.label if (c and c.label) else tok.color) %}
   {% set count_val = tok.count if tok.count is not none else '' %}
