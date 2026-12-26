@@ -621,8 +621,14 @@
     formData.append("file", file);
     formData.append("kind", kind);
 
+    // Replace these two suffixes with the actual routes from your FastAPI router.
+    const endpoint =
+      kind === "profile"
+        ? `/api/admin/patterns/${encodeURIComponent(resolvedPatternId)}/profile-photo`
+        : `/api/admin/patterns/${encodeURIComponent(resolvedPatternId)}/photos`;
+
     try {
-      const resp = await fetch(`/api/admin/patterns/${encodeURIComponent(resolvedPatternId)}/media`, {
+      const resp = await fetch(endpoint, {
         method: "POST",
         credentials: "include",
         body: formData,
@@ -684,6 +690,48 @@
       if (labelEl) labelEl.textContent = "Upload Original PDF";
       if (inputEl) inputEl.value = "";
     }
+  };
+
+  window.openCustomerGalleryPicker = async function openCustomerGalleryPicker(target = "profile") {
+    const appEl = document.getElementById("pattern-app");
+    const resolvedPatternId = appEl?.dataset?.patternId || patternId || "";
+    if (!resolvedPatternId) return;
+
+    const resp = await fetch(`/api/patterns/${encodeURIComponent(resolvedPatternId)}/photos/mine`, {
+      credentials: "same-origin",
+    });
+    if (!resp.ok) {
+      setStatus("Could not load your uploaded photos for this pattern.", true);
+      return;
+    }
+
+    const photos = await resp.json();
+    if (!Array.isArray(photos) || !photos.length) {
+      setStatus("No uploaded photos found for this pattern yet.", true);
+      return;
+    }
+
+    const choice = prompt(
+      "Enter the photo ID to use:\n" +
+        photos.map((p) => `${p.id}: ${p.caption || p.photo_kind || "photo"}`).join("\n")
+    );
+    if (!choice) return;
+
+    const saveResp = await fetch(
+      `/api/admin/patterns/${encodeURIComponent(resolvedPatternId)}/profile-photo`,
+      {
+        method: "POST", // or PATCH / PUT to match your FastAPI router
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ photo_id: choice.trim(), target }),
+      }
+    );
+    if (!saveResp.ok) {
+      const text = await saveResp.text().catch(() => "");
+      setStatus(`Could not set ${target} photo (${saveResp.status}): ${text}`, true);
+      return;
+    }
+    window.location.reload();
   };
 
   if (visibilitySelect) {
