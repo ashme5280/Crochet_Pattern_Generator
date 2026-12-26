@@ -466,3 +466,47 @@ async def admin_photo_moderation_page(
             "selected_photo_kind": photo_kind.value if photo_kind else "",
         },
     )
+
+
+@router.post("/api/admin/moderation/photos/{photo_id}/moderate", response_model=ProgressPhotoOut)
+async def moderate_photo(
+    photo_id: uuid.UUID,
+    payload: ModeratePhotoRequest,
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    res = await db.execute(
+        select(ProgressPhoto)
+        .options(joinedload(ProgressPhoto.customer))
+        .where(ProgressPhoto.id == photo_id)
+    )
+    photo = res.scalar_one_or_none()
+    if not photo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
+
+    if payload.action == "approve":
+        photo.moderation_status = ModerationStatus.APPROVED
+        photo.rejection_reason = None
+    elif payload.action == "reject":
+        reason = (payload.rejection_reason or "").strip() or None
+        photo.moderation_status = ModerationStatus.REJECTED
+        photo.rejection_reason = reason
+
+    await db.commit()
+    await db.refresh(photo)
+
+    audit_logger.info(
+        "photo_moderated admin_id=%s photo_id=%s action=%s status=%s",
+        admin_customer.id,
+        photo.id,
+        payload.action,
+        photo.moderation_status.value,
+    )
+
+    return _to_photo_out(
+        photo,
+        storage,
+        author_name=_member_byline(photo.customer),
+        uploader_email=photo.customer.email if photo.customer else None,
+    )
