@@ -1,3 +1,5 @@
+{% set can_edit_media = actual_is_admin if actual_is_admin is defined else is_admin %}
+
 <div class="card">
     <span class="badge">{{ pattern.scaling_summary }}</span>
 
@@ -24,7 +26,7 @@
           </div>
         {% endif %}
 
-        {% if is_admin %}
+        {% if can_edit_media %}
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
             <label class="toolbar-btn secondary" style="cursor:pointer; margin:0;">
               Upload Profile
@@ -159,7 +161,7 @@
       </div>
     </form>
 
-    {% if is_admin %}
+    {% if can_edit_media %}
       <form id="upload-original-pdf-form"
             action="/api/admin/patterns/{{ pattern_id }}/original-pdf"
             method="post"
