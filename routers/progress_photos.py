@@ -369,4 +369,4 @@ async def admin_photo_moderation_page(
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Admin-only page for approving pending public photos
+    """Admin-only page for approving pending public photos and auditing all uploads for abuse."""
