@@ -258,6 +258,11 @@ _TRAILING_QUALIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_STANDALONE_QUALIFIER_RE = re.compile(
+    r"^(?:blo|flo|tbl)?\s*(?:sc|hdc|dc|tr|sl\s*st)$",
+    re.IGNORECASE,
+)
+
 _FOUNDATION_RE = re.compile(
     r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^\n,.]+))?",
     re.IGNORECASE,
@@ -396,7 +401,13 @@ def _parse_single_color_run(
 ) -> StitchToken:
     color_clean = _TRAILING_QUALIFIER_RE.sub("", raw_color or "")
     color_clean = re.sub(r"\s*\([^)]*\)\s*$", "", color_clean)
-    color_clean = " ".join(color_clean.split()).strip(" .;")
+    color_clean = re.sub(
+        r"\b(?:blo|flo|tbl)\s+(?:sc|hdc|dc|tr|sl\s*st)\b",
+        "",
+        color_clean,
+        flags=re.IGNORECASE,
+    )
+    color_clean = " ".join(color_clean.split()).strip(" .;-/")
     color_clean = _COLOR_TYPO_MAP.get(color_clean.lower(), color_clean)
     count = int(count_str) if count_str else 1
 
@@ -467,6 +478,8 @@ def _parse_tapestry_row_body(
         for i, part in enumerate(parts):
             if part.startswith("__ROW_BREAK__"):
                 part = part.replace("__ROW_BREAK__", "", 1).strip()
+            if _STANDALONE_QUALIFIER_RE.match(part):
+                continue
             m = _SINGLE_COLOR_RUN_RE.match(part)
             if not m:
                 if is_final_chunk and i == len(parts) - 1 and re.fullmatch(r"\d+[.;]*", part):
