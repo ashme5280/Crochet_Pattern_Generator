@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -395,7 +396,7 @@ async def admin_photo_moderation_page(
             "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
             "customer_id": p.customer_id,
             "author_name": _member_byline(p.customer),
-            "uploader_email": p.customer.email if p.customer else None,
+            "author_email": p.customer.email if p.customer else None,
             "caption": p.caption,
             "photo_kind": p.photo_kind.value,
             "row_number": p.row_number,
@@ -433,7 +434,7 @@ async def admin_photo_moderation_page(
             "pattern_title": p.pattern.effective_title if p.pattern else "Pattern",
             "customer_id": p.customer_id,
             "author_name": _member_byline(p.customer),
-            "uploader_email": p.customer.email if p.customer else None,
+            "author_email": p.customer.email if p.customer else None,
             "caption": p.caption,
             "visibility": p.visibility.value,
             "moderation_status": p.moderation_status.value,
@@ -458,17 +459,17 @@ async def admin_photo_moderation_page(
             "is_admin": view_ctx["effective_is_admin"],
             "tab": tab,
             "pending_photos": pending_photos,
-            "photos": audit_photos,
+            "audit_photos": audit_photos,
             "patterns": patterns,
             "filter_customer_id": customer_id if customer_id is not None else "",
-            "selected_pattern_id": str(pattern_id) if pattern_id else "",
-            "selected_visibility": visibility.value if visibility else "",
-            "selected_photo_kind": photo_kind.value if photo_kind else "",
+            "filter_pattern_id": str(pattern_id) if pattern_id else "",
+            "filter_visibility": visibility.value if visibility else "",
+            "filter_photo_kind": photo_kind.value if photo_kind else "",
         },
     )
 
 
-@router.post("/api/admin/moderation/photos/{photo_id}/moderate", response_model=ProgressPhotoOut)
+@router.post("/api/admin/progress-photos/{photo_id}/moderate", response_model=ProgressPhotoOut)
 async def moderate_photo(
     photo_id: uuid.UUID,
     payload: ModeratePhotoRequest,
@@ -509,4 +510,30 @@ async def moderate_photo(
         storage,
         author_name=_member_byline(photo.customer),
         uploader_email=photo.customer.email if photo.customer else None,
+    )
+
+
+@router.delete("/api/progress-photos/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_progress_photo(
+    photo_id: uuid.UUID,
+    admin_customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
+):
+    res = await db.execute(select(ProgressPhoto).where(ProgressPhoto.id == photo_id))
+    photo = res.scalar_one_or_none()
+    if not photo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
+
+    storage_key = photo.storage_key
+    await db.delete(photo)
+    await db.commit()
+
+    await asyncio.to_thread(storage.delete_object, storage_key)
+
+    audit_logger.info(
+        "photo_deleted admin_id=%s photo_id=%s storage_key=%s",
+        admin_customer.id,
+        photo_id,
+        storage_key,
     )
