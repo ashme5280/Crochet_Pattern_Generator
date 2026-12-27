@@ -16,6 +16,7 @@
     .badge-member { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
     .badge-admin { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
     .badge-free { background: #f3f4f6; color: #4b5563; border: 1px solid #d1d5db; }
+    .badge-draft { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; margin-left: 0.4rem; }
     .preview-banner { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; border-radius: 10px; padding: 0.7rem 1rem; margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; font-size: 0.9rem; }
     .view-as-form { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; }
     .view-as-select { padding: 0.35rem 0.55rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.85rem; background: #fff; color: #1f2937; }
@@ -166,14 +167,14 @@
       </div>
       <div class="account-controls">
         {% if customer %}
-          <a href="https://patterns.ashme5280.com/community/photos"
+          <a href="[Community Gallery](https://patterns.ashme5280.com/community/photos)"
              class="toolbar-btn secondary"
              style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
             Community Gallery
           </a>
 
           {% if is_admin %}
-            <a href="https://patterns.ashme5280.com/admin/moderation/photos"
+            <a href="[Admin Photo Queue](https://patterns.ashme5280.com/admin/moderation/photos)"
                class="toolbar-btn secondary"
                style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
               <span>Admin Photo Queue</span>
@@ -231,7 +232,11 @@
             <h2 style="margin:0; font-size:1.1rem;">{{ library_tutorial.title or "How to Use the Pattern Customizer" }}</h2>
             <div class="meta">Quick walkthrough video</div>
           </div>
-          <button type="button" class="toolbar-btn" onclick="loadLibraryTutorialVideo()">
+          <button type="button"
+                  id="library-tutorial-toggle-btn"
+                  class="toolbar-btn"
+                  aria-expanded="false"
+                  onclick="toggleLibraryTutorialVideo()">
             Play Walkthrough
           </button>
         </div>
@@ -242,15 +247,37 @@
         </div>
       </div>
       <script>
-        function loadLibraryTutorialVideo() {
+        let libraryTutorialLoaded = false;
+        let libraryTutorialVisible = false;
+
+        function setLibraryTutorialPlaceholder(wrap) {
+          const msg = document.createElement("div");
+          msg.style.cssText = "padding:1rem; color:#e2e8f0; font-size:0.9rem;";
+          msg.innerHTML = 'Click <strong>Play Walkthrough</strong> to load the YouTube video.';
+          wrap.replaceChildren(msg);
+        }
+
+        function toggleLibraryTutorialVideo() {
           const wrap = document.getElementById("library-tutorial-player-wrap");
+          const btn = document.getElementById("library-tutorial-toggle-btn");
           if (!wrap) return;
+
+          if (libraryTutorialVisible) {
+            setLibraryTutorialPlaceholder(wrap);
+            libraryTutorialVisible = false;
+            if (btn) {
+              btn.textContent = "Play Walkthrough";
+              btn.setAttribute("aria-expanded", "false");
+            }
+            return;
+          }
+
           const videoId = {{ (library_tutorial.youtube_id or '') | tojson }};
           const startSec = Number({{ library_tutorial.start_sec or 0 }});
           const title = {{ (library_tutorial.title or 'How to Use the Pattern Customizer') | tojson }};
           if (!videoId) return;
 
-          const params = new URLSearchParams({ rel: "0", autoplay: "1" });
+          const params = new URLSearchParams({ rel: "0", autoplay: libraryTutorialLoaded ? "0" : "1" });
           if (startSec > 0) params.set("start", String(startSec));
 
           const iframe = document.createElement("iframe");
@@ -260,6 +287,13 @@
           iframe.allowFullscreen = true;
           iframe.style.cssText = "width:100%; aspect-ratio:16/9; border:0; display:block;";
           wrap.replaceChildren(iframe);
+
+          libraryTutorialLoaded = true;
+          libraryTutorialVisible = true;
+          if (btn) {
+            btn.textContent = "Hide Walkthrough";
+            btn.setAttribute("aria-expanded", "true");
+          }
         }
       </script>
     {% endif %}
@@ -328,7 +362,7 @@
             Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
             <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
           </p>
-          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener noreferrer">
+          <a href="[ashme5280.com](https://ashme5280.com/)" class="btn-primary" target="_blank" rel="noopener noreferrer">
             View Membership Options
           </a>
         </div>
@@ -387,6 +421,9 @@
                       <a href="/patterns/{{ p.id }}" class="pattern-link">{{ display_title }}</a>
                     {% else %}
                       <strong style="color: #6b7280;">{{ display_title }}</strong>
+                    {% endif %}
+                    {% if is_admin and not p.is_published %}
+                      <span class="badge badge-draft">Draft</span>
                     {% endif %}
                     <span class="progress-pill" data-progress-badge style="display: none;"></span>
                     <div class="meta">
@@ -453,6 +490,14 @@
             <h2 style="margin:0; font-size:1.15rem;">My Pattern Access Requests</h2>
             <div class="meta">Track orders you submitted for manual pattern unlocking</div>
           </div>
+          <button type="button"
+                  id="my-access-requests-toggle"
+                  class="toolbar-btn secondary"
+                  aria-expanded="true"
+                  aria-controls="my-access-requests-list"
+                  onclick="toggleMyAccessRequests()">
+            Collapse
+          </button>
         </div>
         <ul id="my-access-requests-list" class="req-list">
           <li class="meta">Loading your requests…</li>
@@ -469,8 +514,8 @@
             </div>
             <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
               <select id="admin-req-filter" class="library-sort-select" onchange="renderAdminAccessRequests()">
-                <option value="all" selected>All Statuses</option>
-                <option value="unreviewed">Unreviewed</option>
+                <option value="unreviewed" selected>Unreviewed</option>
+                <option value="all">All Statuses</option>
                 <option value="processed_confirmed">Processed - Confirmed</option>
                 <option value="processed_rejected">Processed - Rejected</option>
               </select>
@@ -562,6 +607,16 @@
     let serverProgressSummary = null;
     let accessRequestsCache = [];
 
+    function toggleMyAccessRequests() {
+      const listEl = document.getElementById('my-access-requests-list');
+      const btn = document.getElementById('my-access-requests-toggle');
+      if (!listEl || !btn) return;
+      const isHidden = listEl.style.display === 'none';
+      listEl.style.display = isHidden ? '' : 'none';
+      btn.textContent = isHidden ? 'Collapse' : 'Expand';
+      btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+    }
+
     function normalizeRequestStatus(raw) {
       const val = String(raw || 'unreviewed').toLowerCase().trim();
       if (val === 'processed_confirmed' || val === 'processed - confirmed' || val === 'confirmed') {
@@ -626,7 +681,7 @@
       const listEl = document.getElementById('admin-access-requests-list');
       if (!listEl || !IS_ADMIN_PAGE) return;
 
-      const filterVal = document.getElementById('admin-req-filter')?.value || 'all';
+      const filterVal = document.getElementById('admin-req-filter')?.value || 'unreviewed';
       const rows = accessRequestsCache.filter(r => {
         const st = normalizeRequestStatus(r.status);
         return filterVal === 'all' || st === filterVal;

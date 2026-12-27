@@ -1,3 +1,4 @@
+import html
 import re
 from copy import deepcopy
 from typing import Any
@@ -33,6 +34,22 @@ def _safe_text(text: str) -> str:
     )
 
 
+def _html_to_plain_text(raw: str) -> str:
+    """Convert rich-text HTML notes into clean, readable plain text for FPDF."""
+    if not raw:
+        return ""
+    text = raw
+    # Turn list items and block endings into clean line breaks/bullets
+    text = re.sub(r"<li[^>]*>\s*(?:<p[^>]*>)?", "\n- ", text, flags=re.IGNORECASE)
+    text = re.sub(r"</(?:p|li|ul|ol|div)>|<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    # Strip all remaining HTML tags (<b>, <i>, <code>, <span>, attributes, etc.)
+    text = re.sub(r"<[^>]+>", "", text)
+    # Decode entities (&amp;, &quot;, &nbsp;, etc.) and collapse blank lines
+    text = html.unescape(text)
+    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
 def _set_attr_or_key(obj: Any, attr: str, value: Any) -> None:
     if isinstance(obj, dict):
         obj[attr] = value
@@ -65,7 +82,14 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
     # Title & Config Summary
     pdf.set_font("Helvetica", "B", 18)
     pdf.set_text_color(31, 41, 55)
-    pdf.cell(0, 9, _safe_text(_get_attr_or_key(pattern, "title") or "Pattern"), new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(
+        0,
+        8,
+        _safe_text(_get_attr_or_key(pattern, "title") or "Pattern"),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+    pdf.ln(1)
 
     meta_parts = []
     designer = _get_attr_or_key(pattern, "designer")
@@ -139,7 +163,11 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
         else:
             pdf.set_text_color(31, 41, 55)
             pdf.set_font("Helvetica", "", 9.5)
-            qty = f" - {float(scaled_qty):g} {unit}" if (scaled_qty is not None and unit and unit != "pcs") else ""
+            qty = (
+                f" - {float(scaled_qty):g} {unit}"
+                if (scaled_qty is not None and float(scaled_qty) > 0 and unit and unit != "pcs")
+                else ""
+            )
             pdf.cell(0, 5.5, _safe_text(f"{s_name}{qty}"), new_x="LMARGIN", new_y="NEXT")
             pdf.ln(1)
 
@@ -153,11 +181,12 @@ def render_customized_pattern_pdf(pattern, config) -> bytes:
         else None
     )
     if note_text:
+        clean_note = _html_to_plain_text(note_text)
         pdf.set_fill_color(255, 251, 235)
         pdf.set_draw_color(252, 211, 77)
         pdf.set_text_color(120, 53, 15)
         pdf.set_font("Helvetica", "", 9)
-        pdf.multi_cell(0, 5, _safe_text(f"Pattern Note: {note_text}"), border=1, fill=True)
+        pdf.multi_cell(0, 5, _safe_text(f"Pattern Note:\n{clean_note}"), border=1, fill=True)
         pdf.ln(4)
 
     # Sections & Rows

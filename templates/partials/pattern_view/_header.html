@@ -1,9 +1,27 @@
+{% set pattern_published = is_published if is_published is defined else true %}
 <header class="account-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem; font-size:0.9rem;">
     <a href="/" style="color:#2563eb; text-decoration:none; font-weight:600;">&larr; Back to Pattern Library</a>
     <div style="display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem;">
       <a href="/community/photos?pattern_id={{ pattern_id }}" style="color:#2563eb; text-decoration:none; font-weight:600;">Community Gallery</a>
 
       {% if real_admin %}
+        <span
+          id="admin-publish-status"
+          class="admin-publish-status {{ 'is-published' if pattern_published else 'is-draft' }}"
+          style="margin-left:0;"
+        >
+          {{ 'Published' if pattern_published else 'Draft' }}
+        </span>
+        <button
+          type="button"
+          id="admin-publish-toggle-btn"
+          class="admin-publish-btn {{ 'is-published' if pattern_published else '' }}"
+          onclick="togglePatternPublish()"
+        >
+          {{ 'Unpublish' if pattern_published else 'Publish' }}
+        </button>
+        <span id="admin-publish-feedback" class="meta" aria-live="polite"></span>
+
         <form action="/api/admin/view-as" method="post" style="display:inline-flex; align-items:center; gap:0.35rem; margin:0;">
           <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
           <label for="view-as-select" style="font-size:0.82rem; color:#6b7280;">View as:</label>

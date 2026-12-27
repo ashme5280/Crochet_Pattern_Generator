@@ -404,7 +404,7 @@ async def upload_pattern(
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
-    """Admin-only: Upload original PDF to R2 (optionally skipping AST parsing) and publish/update."""
+    """Admin-only: Upload original PDF to R2 (optionally skipping AST parsing) and save as draft."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Please upload a valid .pdf file.")
 
@@ -466,7 +466,7 @@ async def upload_pattern(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     db_pattern = build_pattern_orm(parsed_doc, source_filename=file.filename)
-    db_pattern.is_published = True
+    db_pattern.is_published = False
     db_pattern.required_tier = (required_tier or "").strip() or None
 
     db.add(db_pattern)
@@ -568,6 +568,7 @@ async def view_pattern(
             "view_as": view_ctx["view_as"],
             "effective_is_member": view_ctx["effective_is_member"],
             "is_admin": is_admin,
+            "is_published": bool(db_pattern.is_published),
             "qa_checklist": qa_checklist,
             "has_original_pdf": bool(original_pdf_key),
             "effective_title": db_pattern.effective_title,
@@ -686,6 +687,22 @@ async def delete_pattern(
     await db.delete(db_pattern)
     await db.commit()
     return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/api/admin/patterns/{pattern_id}/publish")
+async def toggle_pattern_publish(
+    pattern_id: uuid.UUID,
+    customer: ShopifyCustomer = Depends(require_direct_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin-only: Toggle whether a pattern is published (visible to free/members)."""
+    result = await db.execute(select(Pattern).where(Pattern.id == pattern_id))
+    db_pattern = result.scalar_one_or_none()
+    if db_pattern is None:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+    db_pattern.is_published = not bool(db_pattern.is_published)
+    await db.commit()
+    return {"id": str(db_pattern.id), "is_published": db_pattern.is_published}
 
 
 @app.get("/api/patterns/{pattern_id}/progress", response_model=ProgressResponse)

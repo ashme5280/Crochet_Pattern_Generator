@@ -34,7 +34,7 @@ class Pattern(Base):
     designer: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # Catalog visibility & optional Appstle tier gating (None = any active Appstle member)
-    is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     required_tier: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     source_terminology: Mapped[Terminology] = mapped_column(

@@ -3,6 +3,7 @@
 {% set real_admin = actual_is_admin if actual_is_admin is defined else is_admin %}
 {% set current_view_as = view_as if view_as is defined else ('admin' if is_admin else ('member' if (customer and customer.is_active_member) else 'free')) %}
 {% set can_import_yarn_api = current_view_as in ['admin', 'member'] %}
+{% set pattern_published = is_published if is_published is defined else true %}
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,6 +11,50 @@
   <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_view.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', path='css/pattern_lightbox.css') }}" />
   <style>
+    .admin-publish-status {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin-left: 0.4rem;
+    }
+    .admin-publish-status.is-draft {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+    .admin-publish-status.is-published {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+    }
+    .admin-publish-btn {
+      padding: 0.42rem 0.85rem;
+      border-radius: 6px;
+      border: 1px solid #1d4ed8;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .admin-publish-btn:hover:not(:disabled) {
+      background: #1d4ed8;
+    }
+    .admin-publish-btn.is-published {
+      background: #ffffff;
+      color: #374151;
+      border-color: #cbd5e1;
+    }
+    .admin-publish-btn.is-published:hover:not(:disabled) {
+      background: #f1f5f9;
+    }
+    .admin-publish-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
     .admin-links-drawer-btn {
       position: fixed;
       right: 0.75rem;
@@ -121,6 +166,7 @@
   data-handedness="{{ config.handedness }}"
   data-view-as="{{ current_view_as }}"
   data-real-admin="{{ 'true' if real_admin else 'false' }}"
+  data-is-published="{{ 'true' if pattern_published else 'false' }}"
   data-can-import-yarn-api="{{ 'true' if can_import_yarn_api else 'false' }}"
   data-progress-url="/api/patterns/{{ pattern_id }}/progress"
 >
@@ -220,6 +266,50 @@
     <script src="{{ url_for('static', path='js/pattern_admin_media.js') }}" defer></script>
     <script src="{{ url_for('static', path='js/pattern_admin_qa.js') }}" defer></script>
     <script>
+      async function togglePatternPublish() {
+        const appEl = document.getElementById("pattern-app");
+        const btn = document.getElementById("admin-publish-toggle-btn");
+        const badge = document.getElementById("admin-publish-status");
+        const feedback = document.getElementById("admin-publish-feedback");
+        const patternId = appEl?.dataset?.patternId;
+        if (!patternId || !btn) return;
+
+        btn.disabled = true;
+        if (feedback) feedback.textContent = "Updating…";
+
+        try {
+          const resp = await fetch(`/api/admin/patterns/${encodeURIComponent(patternId)}/publish`, {
+            method: "POST",
+            credentials: "same-origin",
+          });
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.detail || `Request failed (${resp.status})`);
+          }
+          const data = await resp.json();
+          const published = Boolean(data.is_published);
+
+          appEl.dataset.isPublished = String(published);
+          btn.textContent = published ? "Unpublish" : "Publish";
+          btn.classList.toggle("is-published", published);
+
+          if (badge) {
+            badge.textContent = published ? "Published" : "Draft";
+            badge.classList.toggle("is-published", published);
+            badge.classList.toggle("is-draft", !published);
+          }
+          if (feedback) {
+            feedback.textContent = published ? "Visible in catalog." : "Hidden from catalog.";
+          }
+        } catch (err) {
+          if (feedback) {
+            feedback.textContent = err.message || "Could not update publish status.";
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
       (() => {
         const openBtn = document.getElementById("open-admin-links-drawer");
         const closeBtn = document.getElementById("close-admin-links-drawer");
