@@ -3,8 +3,13 @@ function loadSelectedTutorialVideo() {
   const wrapEl = document.getElementById("tutorial-player-wrap");
   if (!selectEl || !wrapEl) return;
 
-  const videoId = (selectEl.value || "").trim();
-  if (!videoId) return;
+  const rawValue = (selectEl.value || "").trim();
+  const match = rawValue.match(/(?:v=|\/embed\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  const videoId = match ? match[1] : (/^[A-Za-z0-9_-]{11}$/.test(rawValue) ? rawValue : "");
+  if (!videoId) {
+    wrapEl.textContent = "Unable to load video: invalid YouTube video ID.";
+    return;
+  }
 
   const opt = selectEl.selectedOptions[0];
   const startSec = Number(opt?.dataset?.start || 0);
@@ -12,7 +17,9 @@ function loadSelectedTutorialVideo() {
     rel: "0",
     autoplay: "1",
   });
-  if (startSec > 0) params.set("start", String(startSec));
+  if (Number.isFinite(startSec) && startSec > 0) {
+    params.set("start", String(Math.floor(startSec)));
+  }
 
   const iframe = document.createElement("iframe");
   iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
@@ -23,3 +30,5 @@ function loadSelectedTutorialVideo() {
 
   wrapEl.replaceChildren(iframe);
 }
+
+window.loadSelectedTutorialVideo = loadSelectedTutorialVideo;
