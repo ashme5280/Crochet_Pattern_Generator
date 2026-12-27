@@ -167,22 +167,22 @@
       </div>
       <div class="account-controls">
         {% if customer %}
-          <a href="[Community Gallery](https://patterns.ashme5280.com/community/photos)"
-             class="toolbar-btn secondary"
-             style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
-            Community Gallery
-          </a>
+        <a href="/community/photos"
+           class="toolbar-btn secondary"
+           style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem;">
+          Community Gallery
+        </a>
 
-          {% if is_admin %}
-            <a href="[Admin Photo Queue](https://patterns.ashme5280.com/admin/moderation/photos)"
-               class="toolbar-btn secondary"
-               style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
-              <span>Admin Photo Queue</span>
-              <span style="background:{{ '#d97706' if (pending_photo_count or 0) > 0 else '#e5e7eb' }}; color:{{ '#ffffff' if (pending_photo_count or 0) > 0 else '#374151' }}; padding:0.05rem 0.45rem; border-radius:999px; font-size:0.75rem; font-weight:700;">
-                {{ pending_photo_count or 0 }}
-              </span>
-            </a>
-          {% endif %}
+        {% if is_admin %}
+          <a href="/admin/moderation/photos"
+             class="toolbar-btn secondary"
+             style="text-decoration:none; border-color:#d97706; color:#92400e; display:inline-flex; align-items:center; gap:0.4rem;">
+            <span>Admin Photo Queue</span>
+            <span style="background:{{ '#d97706' if (pending_photo_count or 0) > 0 else '#e5e7eb' }}; color:{{ '#ffffff' if (pending_photo_count or 0) > 0 else '#374151' }}; padding:0.05rem 0.45rem; border-radius:999px; font-size:0.75rem; font-weight:700;">
+              {{ pending_photo_count or 0 }}
+            </span>
+          </a>
+        {% endif %}
 
           {% if real_admin %}
             <form action="/api/admin/view-as" method="post" class="view-as-form">
@@ -362,7 +362,7 @@
             Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
             <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
           </p>
-          <a href="[ashme5280.com](https://ashme5280.com/)" class="btn-primary" target="_blank" rel="noopener noreferrer">
+          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener noreferrer">
             View Membership Options
           </a>
         </div>
