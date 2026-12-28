@@ -188,6 +188,82 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  function buildColorLookup(colors) {
+    const byKey = {};
+    (colors || []).forEach((c) => {
+      const entry = {
+        name: c.name || "",
+        label: c.label || c.display_name || c.name || "",
+        bg: normalizeHex(c.bg_hex, "#e5e7eb"),
+        text: normalizeHex(c.text_hex, computeContrastTextHex(c.bg_hex || "#e5e7eb")),
+      };
+      [c.name, c.label, c.display_name].forEach((k) => {
+        if (k) byKey[String(k).trim().toLowerCase()] = entry;
+      });
+    });
+    return byKey;
+  }
+
+  function renderVisibleSuppliesList(supplies, colors) {
+    const listEl =
+      document.querySelector("[data-supplies-list]") || document.getElementById("supplies-list");
+    if (!listEl || !Array.isArray(supplies)) return;
+
+    const colorLookup = buildColorLookup(colors);
+
+    listEl.innerHTML = supplies
+      .map((s) => {
+        const qtyVal =
+          s.scaled_quantity !== undefined && s.scaled_quantity !== null
+            ? s.scaled_quantity
+            : s.quantity;
+        const qtyHtml =
+          qtyVal !== undefined && qtyVal !== null
+            ? `<span>— <strong>${escapeAttr(Number(qtyVal))}</strong> ${escapeAttr(s.unit || "skeins")}</span>`
+            : "";
+
+        if (s.item_type === "yarn") {
+          const pillKey = String(s.pill_color || "").trim().toLowerCase();
+          const codeKey = String(s.color_code || "").trim().toLowerCase();
+          const nameKey = String(s.name || "").trim().toLowerCase();
+          const match = colorLookup[pillKey] || colorLookup[codeKey] || colorLookup[nameKey];
+
+          const pillLabel = match?.label || s.pill_color || "";
+          const pillBg = match?.bg || "#e5e7eb";
+          const pillText = match?.text || "#111827";
+          const colorKey = (match?.name || s.pill_color || "").toLowerCase();
+
+          const pillHtml = pillLabel
+            ? `<span class="color-pill"
+                     data-color-key="${escapeAttr(colorKey)}"
+                     data-color-pill="${escapeAttr(match?.name || s.pill_color || "")}"
+                     data-base-label="${escapeAttr(pillLabel)}"
+                     data-default-bg="${escapeAttr(pillBg)}"
+                     data-default-text="${escapeAttr(pillText)}"
+                     style="cursor:default;transform:none;box-shadow:none;background-color:${escapeAttr(pillBg)};color:${escapeAttr(pillText)};">${escapeAttr(pillLabel)}</span>`
+            : "";
+
+          const codeHtml = s.color_code ? `<span>(${escapeAttr(s.color_code)})</span>` : "";
+          const weightHtml = s.yarn_weight
+            ? `<span style="color:#6b7280;font-size:0.88rem;">[${escapeAttr(s.yarn_weight)}]</span>`
+            : "";
+
+          return `<li style="display:flex;align-items:center;flex-wrap:wrap;gap:0.45rem;">${pillHtml}<strong>${escapeAttr(s.name)}</strong>${codeHtml}${weightHtml}${qtyHtml}</li>`;
+        }
+
+        if (s.item_type === "hook") {
+          const hookQty =
+            qtyVal !== undefined && qtyVal !== null
+              ? `<span>— <strong>${escapeAttr(Number(qtyVal))} ${escapeAttr(s.unit || "mm")}</strong></span>`
+              : "";
+          return `<li style="display:flex;align-items:center;flex-wrap:wrap;gap:0.45rem;"><strong>Crochet Hook</strong>${hookQty}</li>`;
+        }
+
+        return `<li style="display:flex;align-items:center;flex-wrap:wrap;gap:0.45rem;"><strong>${escapeAttr(s.name)}</strong>${qtyHtml}</li>`;
+      })
+      .join("");
+  }
+
   function buildSupplyRowHtml(supply = {}) {
     const itemType = supply.item_type || "yarn";
     const id = supply.id || "";
@@ -579,6 +655,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (Array.isArray(data.supplies)) {
       initialState.supplies = data.supplies;
       renderSupplyRows(data.supplies);
+      renderVisibleSuppliesList(data.supplies, data.colors || initialState.colors);
     }
 
     if (Array.isArray(data.tutorials)) {

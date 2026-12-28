@@ -182,14 +182,15 @@
   {% set color_map = {} %}
   {% for c in active_colors %}
     {% set _ = color_map.update({c.name.lower(): c}) %}
-    {% if c.label %}
-      {% set _ = color_map.update({c.label.lower(): c}) %}
-    {% endif %}
-    {% if c.display_name %}
-      {% set _ = color_map.update({c.display_name.lower(): c}) %}
-    {% endif %}
+    {% if c.label %}{% set _ = color_map.update({c.label.lower(): c}) %}{% endif %}
+    {% if c.display_name %}{% set _ = color_map.update({c.display_name.lower(): c}) %}{% endif %}
+  {% endfor %}
+  {% for c in active_colors %}
     {% for alias in (c.aliases or []) %}
-      {% set _ = color_map.update({alias.lower(): c}) %}
+      {% set alias_key = alias.lower() %}
+      {% if alias_key not in color_map %}
+        {% set _ = color_map.update({alias_key: c}) %}
+      {% endif %}
     {% endfor %}
   {% endfor %}
 

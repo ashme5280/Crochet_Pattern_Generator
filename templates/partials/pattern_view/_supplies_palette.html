@@ -49,11 +49,11 @@
 
   {% set active_supplies = effective_supplies if (effective_supplies is defined and effective_supplies is not none) else pattern.supplies %}
   <h2>Supplies List</h2>
-  <ul style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
+  <ul id="supplies-list" data-supplies-list style="list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.55rem;">
     {% for s in active_supplies %}
       <li style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;">
         {% if s.item_type == "yarn" %}
-          {% set c = color_map.get((s.color_code or '').lower()) or color_map.get((s.pill_color or '').lower()) or color_map.get((s.name or '').lower()) %}
+          {% set c = color_map.get((s.pill_color or '').lower()) or color_map.get((s.color_code or '').lower()) or color_map.get((s.name or '').lower()) %}
           {% if c or s.pill_color %}
             {% set supply_color_key = (c.name if c else s.pill_color).lower() %}
             {% set supply_base_label = (c.label or c.name) if c else s.pill_color %}
