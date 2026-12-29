@@ -72,6 +72,12 @@ def _normalize_hex(raw: str | None) -> str | None:
     return cleaned if re.fullmatch(r"#[0-9a-f]{6}", cleaned) else None
 
 
+def _normalize_color_key(raw: str | None) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"\s+", " ", raw.strip().lower())
+
+
 class SupplyOverrideItem(BaseModel):
     id: str | None = None
     item_type: Literal["yarn", "hook", "notion"] = "yarn"
@@ -367,32 +373,50 @@ async def update_pattern_admin_overrides(
         overrides["pattern_note"] = payload.pattern_note
 
     if payload.color_labels is not None:
-        existing_labels: dict[str, Any] = dict(overrides.get("color_labels") or {})
+        existing_labels: dict[str, Any] = {
+            _normalize_color_key(k): v
+            for k, v in (overrides.get("color_labels") or {}).items()
+            if _normalize_color_key(k)
+        }
         for orig_color_name, new_val in payload.color_labels.items():
+            key = _normalize_color_key(orig_color_name)
+            if not key:
+                continue
             if isinstance(new_val, str):
                 trimmed = new_val.strip()
                 if trimmed:
-                    existing_labels[orig_color_name] = trimmed
+                    existing_labels[key] = trimmed
                 else:
-                    existing_labels.pop(orig_color_name, None)
+                    existing_labels.pop(key, None)
             elif isinstance(new_val, dict):
-                existing_labels[orig_color_name] = {
-                    **(
-                        existing_labels.get(orig_color_name)
-                        if isinstance(existing_labels.get(orig_color_name), dict)
-                        else {}
-                    ),
-                    **new_val,
-                }
+                prev_dict = (
+                    existing_labels.get(key)
+                    if isinstance(existing_labels.get(key), dict)
+                    else {}
+                )
+                merged_dict = {**prev_dict, **new_val}
+                if merged_dict:
+                    existing_labels[key] = merged_dict
+                else:
+                    existing_labels.pop(key, None)
         if existing_labels:
             overrides["color_labels"] = existing_labels
         else:
             overrides.pop("color_labels", None)
 
     if payload.color_overrides is not None:
-        existing_overrides: dict[str, Any] = dict(overrides.get("color_overrides") or {})
+        existing_overrides: dict[str, Any] = {
+            _normalize_color_key(k): v
+            for k, v in (overrides.get("color_overrides") or {}).items()
+            if _normalize_color_key(k)
+        }
+        existing_labels: dict[str, Any] = {
+            _normalize_color_key(k): v
+            for k, v in (overrides.get("color_labels") or {}).items()
+            if _normalize_color_key(k)
+        }
         for orig_color_name, item in payload.color_overrides.items():
-            key = orig_color_name.strip()
+            key = _normalize_color_key(orig_color_name)
             if not key:
                 continue
             prev = dict(existing_overrides.get(key) or {})
@@ -400,6 +424,10 @@ async def update_pattern_admin_overrides(
                 trimmed = item.label.strip()
                 if trimmed:
                     prev["label"] = trimmed
+                    existing_labels[key] = trimmed
+                else:
+                    prev.pop("label", None)
+                    existing_labels.pop(key, None)
             bg = _normalize_hex(item.bg_hex)
             if bg:
                 prev["bg_hex"] = bg
@@ -408,10 +436,16 @@ async def update_pattern_admin_overrides(
                 prev["text_hex"] = fg
             if prev:
                 existing_overrides[key] = prev
+            else:
+                existing_overrides.pop(key, None)
         if existing_overrides:
             overrides["color_overrides"] = existing_overrides
         else:
             overrides.pop("color_overrides", None)
+        if existing_labels:
+            overrides["color_labels"] = existing_labels
+        else:
+            overrides.pop("color_labels", None)
 
     if payload.supplies is not None:
         overrides["supplies"] = [item.model_dump() for item in payload.supplies]
