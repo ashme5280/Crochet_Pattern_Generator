@@ -30,6 +30,10 @@
     ul.pattern-list { list-style: none; padding: 0; margin: 0; }
     ul.pattern-list li.pattern-item { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.85rem 0; border-bottom: 1px solid #f3f4f6; }
     ul.pattern-list li.pattern-item:last-child { border-bottom: none; }
+    .pattern-item-main { display: flex; align-items: center; gap: 0.75rem; min-width: 0; flex: 1; }
+    .pattern-thumb { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; border: 1px solid #e5e7eb; flex-shrink: 0; background: #f8fafc; display: block; }
+    .pattern-thumb-placeholder { width: 48px; height: 48px; border-radius: 8px; border: 1px dashed #cbd5e1; background: #f8fafc; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 0.68rem; color: #94a3b8; text-align: center; }
+    .pattern-item-text { min-width: 0; }
     a.pattern-link { font-weight: 600; color: #2563eb; text-decoration: none; }
     a.pattern-link:hover { text-decoration: underline; }
     .meta { font-size: 0.85rem; color: #6b7280; }
@@ -405,6 +409,7 @@
               {% set can_open = is_admin or (accessible_pattern_ids is defined and p.id in accessible_pattern_ids) %}
               {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
               {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
+              {% set thumb_url = p.effective_profile_photo_url if (p.effective_profile_photo_url is defined and p.effective_profile_photo_url) else (p.profile_photo_url if (p.profile_photo_url is defined and p.profile_photo_url) else (p.cover_photo_url if (p.cover_photo_url is defined and p.cover_photo_url) else '')) %}
               {% set req_tag = (p.required_tier or '')|trim|lower %}
               {% set is_free = (req_tag == '') %}
               <li class="pattern-item"
@@ -415,8 +420,19 @@
                   data-is-free="{{ '1' if is_free else '0' }}"
                   data-can-open="{{ '1' if can_open else '0' }}"
                   data-order="{{ loop.index0 }}">
-                <div>
-                  <div>
+                <div class="pattern-item-main">
+                  {% if thumb_url %}
+                    {% if can_open %}
+                      <a href="/patterns/{{ p.id }}" style="flex-shrink:0; display:block;">
+                        <img src="{{ thumb_url }}" alt="{{ display_title }}" loading="lazy" class="pattern-thumb" />
+                      </a>
+                    {% else %}
+                      <img src="{{ thumb_url }}" alt="{{ display_title }}" loading="lazy" class="pattern-thumb" />
+                    {% endif %}
+                  {% else %}
+                    <div class="pattern-thumb-placeholder" aria-hidden="true">No photo</div>
+                  {% endif %}
+                  <div class="pattern-item-text">
                     {% if can_open %}
                       <a href="/patterns/{{ p.id }}" class="pattern-link">{{ display_title }}</a>
                     {% else %}

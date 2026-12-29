@@ -252,7 +252,8 @@ async def check_appstle_membership(
 
 
 @router.get("/auth/shopify/login")
-async def shopify_login(request: Request):
+async def shopify_login(request: Request, next: str = "/"):
+    request.session["post_login_redirect"] = sanitize_redirect_target(next)
     return await oauth.shopify.authorize_redirect(
         request,
         CALLBACK_URL,
@@ -359,10 +360,13 @@ async def shopify_callback(
         }),
     )
 
+    redirect_target = sanitize_redirect_target(
+        request.session.pop("post_login_redirect", "/")
+    )
     request.session.clear()
     request.session["sid"] = session_id
 
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(redirect_target, status_code=303)
 
 
 @router.post("/webhooks/shopify/customers-update")
