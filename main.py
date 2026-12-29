@@ -9,7 +9,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -45,6 +45,7 @@ from routers.shopify_auth import (
     is_admin_customer,
     redis,
     router as auth_router,
+    sanitize_redirect_target,
 )
 from schemas.pattern_ast import Terminology
 from services.pdf_exporter import (
@@ -522,11 +523,22 @@ async def view_pattern(
     user_gauge_sts: str | None = None,
     user_gauge_rows: str | None = None,
     user_swatch_size_inches: float = 4.0,
-    customer: ShopifyCustomer = Depends(get_current_customer),
+    customer: ShopifyCustomer | None = Depends(get_optional_customer),
     db: AsyncSession = Depends(get_db),
     storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     """Render a catalog pattern accessible to the signed-in member (or Admin)."""
+    if customer is None:
+        accept = (request.headers.get("accept") or "").lower()
+        if "text/html" in accept or "application/xhtml+xml" in accept:
+            raw_next = f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
+            next_url = sanitize_redirect_target(raw_next)
+            return RedirectResponse(
+                url=f"/auth/shopify/login?next={quote(next_url, safe='/?=&')}",
+                status_code=303,
+            )
+        raise HTTPException(status_code=401, detail="Not signed in")
+
     db_pattern = await _get_accessible_pattern_or_404(
         db, pattern_id, customer, load_supplies=True
     )
