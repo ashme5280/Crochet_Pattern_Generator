@@ -32,43 +32,10 @@ openrouter_client = AsyncOpenAI(
     api_key=os.environ.get("OPENROUTER_API_KEY"),
 )
 
-SYSTEM_PROMPT = """You are an expert technical editor and crochet pattern parser.
-Your job is to extract supplies, metadata, and every single row/round instruction from a raw crochet pattern into a strict canonical JSON AST.
-
-CRITICAL RULES:
-1. DEFAULT STITCH & GLOBAL NOTE:
-   - Identify if the pattern specifies a uniform stitch across all rows (e.g., "all stitches are worked in BLO sc"). Store that in `default_stitch` (e.g., "BLO sc") and write a concise summary in `pattern_note` (e.g., "Unless otherwise noted, all stitches are worked in BLO sc.").
-2. NORMALIZE TO US TERMINOLOGY:
-   - Always output canonical US stitch codes (`sc`, `hdc`, `dc`, `tr`, `dtr`, `slst`, `ch`, `mr`, `inc`, `dec`, `invdec`, `sk`, `bobble`, `cluster`, `v-stitch`).
-   - Set `source_terminology` to "UK" or "US" based on the source text.
-3. EXPAND ROW RANGES:
-   - If a pattern says "Rnd 4-7: sc in each st around (24)", emit 4 separate RowAST entries (`row_number` 4, 5, 6, 7) with `row_label` "Rnd 4", "Rnd 5", etc.
-4. STITCH MATH ACCURACY:
-   - Joining slip stitches: Emit `StitchToken(code="slst", count=1, is_join=True)` so it adds 0 to the stitch count.
-   - Starting / turning chains: When a starting chain does NOT count as a stitch, set `turning_chain: 1` (or `2`) on RowAST and omit it from `tokens`.
-   - Oval / Foundation chains in Rnd 1: Put the foundation chain instruction in `notes` and emit ONLY worked stitches in `tokens`.
-   - Record the stated end-of-round stitch count in `expected_stitch_count`.
-5. COLOR PALETTE & CONTRAST:
-   - Extract every yarn color into `colors`. Set `name` to the exact short color label used in the rows, assign a realistic `bg_hex` for the shade, and choose `text_hex` (`#111827` for light backgrounds or `#FFFFFF` for dark backgrounds) so badge text is always readable.
-6. OPTIONAL COLOR CUSTOMIZATION:
-   - If a `TARGET PALETTE` is provided by the user, keep `name` as the original pattern label (or update `display_name` to the new color name) and set `bg_hex`, `text_hex`, and `yarn_code` to match the requested palette while preserving all stitch counts.
-7. SUPPLIES & GAUGE:
-   - Extract all yarns (including weight and yardage/grams if listed), hook sizes in mm, and notions.
-"""
+SYSTEM_PROMPT = """You are an expert technical editor and crochet pattern parser.\nYour job is to extract supplies, metadata, and every single row/round instruction from a raw crochet pattern into a strict canonical JSON AST.\n\nCRITICAL RULES:\n1. DEFAULT STITCH & GLOBAL NOTE:\n   - Identify if the pattern specifies a uniform stitch across all rows (e.g., "all stitches are worked in BLO sc"). Store that in `default_stitch` (e.g., "BLO sc") and write a concise summary in `pattern_note` (e.g., "Unless otherwise noted, all stitches are worked in BLO sc.").\n2. NORMALIZE TO US TERMINOLOGY:\n   - Always output canonical US stitch codes (`sc`, `hdc`, `dc`, `tr`, `dtr`, `slst`, `ch`, `mr`, `inc`, `dec`, `invdec`, `sk`, `bobble`, `cluster`, `v-stitch`).\n   - Set `source_terminology` to "UK" or "US" based on the source text.\n3. EXPAND ROW RANGES:\n   - If a pattern says "Rnd 4-7: sc in each st around (24)", emit 4 separate RowAST entries (`row_number` 4, 5, 6, 7) with `row_label` "Rnd 4", "Rnd 5", etc.\n4. STITCH MATH ACCURACY:\n   - Joining slip stitches: Emit `StitchToken(code="slst", count=1, is_join=True)` so it adds 0 to the stitch count.\n   - Starting / turning chains: When a starting chain does NOT count as a stitch, set `turning_chain: 1` (or `2`) on RowAST and omit it from `tokens`.\n   - Oval / Foundation chains in Rnd 1: Put the foundation chain instruction in `notes` and emit ONLY worked stitches in `tokens`.\n   - Record the stated end-of-round stitch count in `expected_stitch_count`.\n5. COLOR PALETTE & CONTRAST:\n   - Extract every yarn color into `colors`. Set `name` to the exact short color label used in the rows, assign a realistic `bg_hex` for the shade, and choose `text_hex` (`#111827` for light backgrounds or `#FFFFFF` for dark backgrounds) so badge text is always readable.\n6. OPTIONAL COLOR CUSTOMIZATION:\n   - If a `TARGET PALETTE` is provided by the user, keep `name` as the original pattern label (or update `display_name` to the new color name) and set `bg_hex`, `text_hex`, and `yarn_code` to match the requested palette while preserving all stitch counts.\n7. SUPPLIES & GAUGE:\n   - Extract all yarns (including weight and yardage/grams if listed), hook sizes in mm, and notions.\n"""
 
 
-METADATA_ONLY_PROMPT = """You are an expert crochet technical editor.
-Extract ONLY the pattern title, designer, default stitch, global construction note, color palette with display hex codes, hook size (mm), yarn weight, gauge, and supplies list from the introductory pages of this tapestry crochet pattern.
-Do not extract rows or sections.
-
-RULES:
-1. DEFAULT STITCH & NOTE: Identify the uniform stitch (e.g., "BLO sc") in `default_stitch` and summarize loop placement and working direction in `pattern_note`.
-2. COLOR PALETTE & CONTRAST: Extract every yarn color referenced in the pattern into `colors`. Set `name` to match the exact short color label used in the written rows (e.g., "Lt Green", "Teal", "Neon", "Yellow", "Green", "Black"). Assign a realistic `bg_hex` and high-contrast `text_hex` (`#111827` or `#FFFFFF`).
-3. SUPPLIES (BRAND, SKEINS, HOOK SIZE, PILL LINK):
-   - For yarns: Put the yarn brand/line in `name` (e.g., "I Love This Yarn" or "Mainstays 100% Acrylic" — if no brand is stated, use "Worsted Weight Yarn"), the shade name in `color_code` (e.g., "BLACK", "ANTIQUETEAL", "BUTTERCUP"), the matching short row color label in `pill_color` (e.g., "Black", "Teal", "Yellow"), the skein count in `quantity` (e.g., 1, 2), and "skeins" in `unit`.
-   - For hooks: Put the hook size in `name` (e.g., "3.0 mm Crochet Hook" or "H/8 (5.0 mm) Hook"), set `quantity` to the numeric mm size (e.g., 3.0) and `unit` to "mm".
-   - For notions (scissors, tapestry needle, measuring tape): Set `quantity` to null and `unit` to null.
-4. OPTIONAL COLOR CUSTOMIZATION: If a `TARGET PALETTE` is provided by the user, set `display_name`, `bg_hex`, `text_hex`, and `yarn_code` to match the requested palette while keeping `name` aligned with the original row labels."""
+METADATA_ONLY_PROMPT = """You are an expert crochet technical editor.\nExtract ONLY the pattern title, designer, default stitch, global construction note, color palette with display hex codes, hook size (mm), yarn weight, gauge, and supplies list from the introductory pages of this tapestry crochet pattern.\nDo not extract rows or sections.\n\nRULES:\n1. DEFAULT STITCH & NOTE: Identify the uniform stitch (e.g., "BLO sc") in `default_stitch` and summarize loop placement and working direction in `pattern_note`.\n2. COLOR PALETTE & CONTRAST: Extract every yarn color referenced in the pattern into `colors`. Set `name` to match the exact short color label used in the written rows (e.g., "Lt Green", "Teal", "Neon", "Yellow", "Green", "Black"). Assign a realistic `bg_hex` and high-contrast `text_hex` (`#111827` or `#FFFFFF`).\n3. SUPPLIES (BRAND, SKEINS, HOOK SIZE, PILL LINK):\n   - For yarns: Put the yarn brand/line in `name` (e.g., "I Love This Yarn" or "Mainstays 100% Acrylic" — if no brand is stated, use "Worsted Weight Yarn"), the shade name in `color_code` (e.g., "BLACK", "ANTIQUETEAL", "BUTTERCUP"), the matching short row color label in `pill_color` (e.g., "Black", "Teal", "Yellow"), the skein count in `quantity` (e.g., 1, 2), and "skeins" in `unit`.\n   - For hooks: Put the hook size in `name` (e.g., "3.0 mm Crochet Hook" or "H/8 (5.0 mm) Hook"), set `quantity` to the numeric mm size (e.g., 3.0) and `unit` to "mm".\n   - For notions (scissors, tapestry needle, measuring tape): Set `quantity` to null and `unit` to null.\n4. OPTIONAL COLOR CUSTOMIZATION: If a `TARGET PALETTE` is provided by the user, set `display_name`, `bg_hex`, `text_hex`, and `yarn_code` to match the requested palette while keeping `name` aligned with the original row labels."""
 
 
 class _PatternMetadataOnly(BaseModel):
@@ -239,9 +206,7 @@ def _ensure_tapestry_defaults_and_colors(
 # --- Tapestry Regexes & Line Cleaners ---
 
 _TAPESTRY_ROW_HEADER_RE = re.compile(
-    r"(?:^|[
-
-]|☐\s*|☑\s*)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
+    r"(?:^|[\n\n]|☐\s*|☑\s*)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
     re.IGNORECASE,
 )
 
@@ -266,8 +231,7 @@ _STANDALONE_QUALIFIER_RE = re.compile(
 )
 
 _FOUNDATION_RE = re.compile(
-    r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^
-,.]+))?",
+    r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^\n,.]+))?",
     re.IGNORECASE,
 )
 
@@ -289,30 +253,26 @@ _PAGE_FOOTER_RE = re.compile(
 )
 
 _COLOR_SWAP_PROSE_RE = re.compile(
-    r"(?:^|
-)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?.*?(?=(?:
-\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
+    r"(?:^|\n)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?\b.*?(?=(?:\n\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 
 _PROSE_SWAP_LINE_RE = re.compile(
-    r"(?:instead\s+of|keep\s+.{0,30}\s+color|swap\s+.{0,30}\s+for|color\s+options?)",
+    r"\b(?:instead\s+of|keep\s+.{0,30}\s+color|swap\s+.{0,30}\s+for|color\s+options?)\b",
     re.IGNORECASE,
 )
 
 
 def _strip_color_option_prose(text: str) -> str:
     """Remove color-swap prose sections and sentences that can pollute tapestry row streams."""
-    text = _COLOR_SWAP_PROSE_RE.sub("
-", text)
+    text = _COLOR_SWAP_PROSE_RE.sub("\n", text)
     kept: list[str] = []
     for line in text.splitlines():
         if not _TAPESTRY_ROW_HEADER_RE.match(line) and _PROSE_SWAP_LINE_RE.search(line):
-            if "," not in line or re.search(r";|instead\s+of", line, re.IGNORECASE):
+            if "," not in line or re.search(r";|\binstead\s+of\b", line, re.IGNORECASE):
                 continue
         kept.append(line)
-    return "
-".join(kept)
+    return "\n".join(kept)
 
 
 def _strip_pdf_noise_and_empty_forms(text: str) -> str:
@@ -330,8 +290,7 @@ def _strip_pdf_noise_and_empty_forms(text: str) -> str:
         if _EMPTY_FILLIN_RE.match(line):
             continue
         cleaned_lines.append(line)
-    return "
-".join(cleaned_lines)
+    return "\n".join(cleaned_lines)
 
 
 def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
@@ -379,15 +338,11 @@ def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
         else:
             ordered_blocks = sorted(text_blocks, key=lambda b: (round(b[1], 1), round(b[0], 1)))
 
-        page_text = "
-".join(b[4] for b in ordered_blocks)
-        pages_output.append(f"--- PAGE {page_num} ---
-{page_text}")
+        page_text = "\n".join(b[4] for b in ordered_blocks)
+        pages_output.append(f"--- PAGE {page_num} ---\n{page_text}")
 
     doc.close()
-    return "
-
-".join(pages_output)
+    return "\n\n".join(pages_output)
 
 
 def _is_tapestry_color_pattern(cleaned_text: str) -> bool:
@@ -417,7 +372,7 @@ def _parse_single_color_run(
     color_clean = _TRAILING_QUALIFIER_RE.sub("", raw_color or "")
     color_clean = re.sub(r"\s*\([^)]*\)\s*$", "", color_clean)
     color_clean = re.sub(
-        r"(?:blo|flo|tbl)\s+(?:sc|hdc|dc|tr|sl\s*st)",
+        r"\b(?:blo|flo|tbl)\s+(?:sc|hdc|dc|tr|sl\s*st)\b",
         "",
         color_clean,
         flags=re.IGNORECASE,
@@ -427,9 +382,9 @@ def _parse_single_color_run(
     count = int(count_str) if count_str else 1
 
     resolved_loop = loop
-    if qualifier and re.search(r"blo", qualifier, re.IGNORECASE):
+    if qualifier and re.search(r"\bblo\b", qualifier, re.IGNORECASE):
         resolved_loop = LoopType.BLO
-    elif qualifier and re.search(r"flo", qualifier, re.IGNORECASE):
+    elif qualifier and re.search(r"\bflo\b", qualifier, re.IGNORECASE):
         resolved_loop = LoopType.FLO
 
     return StitchToken(
@@ -452,12 +407,11 @@ def _parse_tapestry_row_body(
     Convert a multi-page merged tapestry row string into StitchToken and RepeatToken objects.
     Handles both explicit counts ('11 Dark Gray') and bare single-stitch runs ('Dark Gray', 'Blue').
     """
-    body_text = re.split(r"(?:^|
-)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
+    body_text = re.split(r"(?:^|\n)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
     body_text = _strip_pdf_noise_and_empty_forms(body_text)
 
     body_text = re.sub(
-        r"Page\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)",
+        r"\bPage\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)\b",
         " ",
         body_text,
         flags=re.IGNORECASE,
@@ -595,7 +549,7 @@ def _parse_tapestry_sections(
 
     loop_mode = (
         LoopType.BLO
-        if re.search(r"back\s+loop\s+only|BLO", clean_intro_text, re.IGNORECASE)
+        if re.search(r"back\s+loop\s+only|\bBLO\b", clean_intro_text, re.IGNORECASE)
         else LoopType.BOTH
     )
 
@@ -739,9 +693,7 @@ async def parse_pattern_to_ast(
     warnings: list[str] | None = None,
 ) -> ParsedPatternDocument:
     palette_prompt_addon = (
-        f"
-
-TARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
+        f"\n\nTARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
         if target_palette and target_palette.strip()
         else ""
     )
@@ -757,10 +709,7 @@ TARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
             trimmed_intro = intro_text[:6000]
 
             row_labels_hint = (
-                f"
-
-EXACT ROW PILL LABELS IN THIS PATTERN: {row_color_labels}
-"
+                f"\n\nEXACT ROW PILL LABELS IN THIS PATTERN: {row_color_labels}\n"
                 "CRITICAL: Every entry in `colors` MUST use one of these exact strings as `name`. "
                 "Map any brand colorway names from the supplies list (e.g. 'ANTIQUETEAL' -> 'Teal', 'Light Taupe' -> 'Tan') "
                 "into that color's `aliases` list AND set `pill_color` on each yarn SupplyItem to the matching exact row pill label."
@@ -814,9 +763,7 @@ EXACT ROW PILL LABELS IN THIS PATTERN: {row_color_labels}
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
                     "role": "user",
-                    "content": f"Parse the following crochet pattern PDF text into the canonical schema:{palette_prompt_addon}
-
-{cleaned_text}",
+                    "content": f"Parse the following crochet pattern PDF text into the canonical schema:{palette_prompt_addon}\n\n{cleaned_text}",
                 },
             ],
             response_format={
