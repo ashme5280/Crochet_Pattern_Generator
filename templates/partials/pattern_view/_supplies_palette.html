@@ -109,7 +109,7 @@
           <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
             {% if can_import_yarn_api %}
               <button type="button" class="toolbar-btn secondary" onclick="openPaletteImportModal()">
-                Import from Yarn API
+                Import Palette
               </button>
             {% endif %}
             <button type="button" class="toolbar-btn secondary" onclick="resetMyPaletteLabels()">
@@ -179,7 +179,7 @@
                         data-color-key="{{ slot_key }}"
                         data-color-label="{{ default_label }}"
                         onclick="openYarnPicker(this.dataset.colorKey, this.dataset.colorLabel)">
-                  Change Yarn
+                  Pick Yarn
                 </button>
                 <input type="color"
                        class="palette-color-input"

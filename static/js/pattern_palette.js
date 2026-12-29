@@ -762,10 +762,13 @@
   };
 
   const YARN_API_BASE = '/apps/yarn/api';
+  const YARN_PAGE_SIZE = 25;
   let activeYarnSlotKey = null;
   let yarnSearchTimer = null;
   let yarnSearchController = null;
   let yarnRequestSeq = 0;
+  let yarnPage = 1;
+  let yarnLastResults = [];
 
   function normalizeYarnApiItem(y) {
     const line = y?.yarn_line || {};
@@ -793,6 +796,75 @@
     };
   }
 
+  function renderYarnPage() {
+    const resultsList = document.getElementById('yarn-results-list');
+    if (!resultsList) return;
+
+    const total = yarnLastResults.length;
+    const totalPages = Math.max(1, Math.ceil(total / YARN_PAGE_SIZE));
+    yarnPage = Math.min(Math.max(1, yarnPage), totalPages);
+
+    const start = (yarnPage - 1) * YARN_PAGE_SIZE;
+    const pageItems = yarnLastResults.slice(start, start + YARN_PAGE_SIZE);
+
+    if (!pageItems.length) {
+      resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">No matching yarns found.</li>';
+    } else {
+      resultsList.innerHTML = '';
+      pageItems.forEach(y => {
+        const li = document.createElement('li');
+        li.style.cssText =
+          'display:flex; align-items:center; gap:0.65rem; padding:0.45rem 0.6rem; border:1px solid #e5e7eb; border-radius:8px; cursor:pointer;';
+        const swatchHex = normalizeHex(y.hex) || '#e5e7eb';
+        li.innerHTML = `
+          <span style="width:28px; height:28px; border-radius:6px; border:1px solid rgba(0,0,0,0.12); flex-shrink:0; background:${swatchHex};"></span>
+          <div style="min-width:0; line-height:1.25;">
+            <strong style="font-size:0.88rem;">${escapeHtml(y.colorway || y.name || 'Unknown')}</strong><br />
+            <small style="color:#64748b;">${escapeHtml(y.brand || '')}${y.line ? ' · ' + escapeHtml(y.line) : ''}${y.weight ? ' (' + escapeHtml(y.weight) + ')' : ''}</small>
+          </div>
+        `;
+        li.addEventListener('click', () => applyYarnSelection(y));
+        resultsList.appendChild(li);
+      });
+    }
+
+    let pager = document.getElementById('yarn-results-pager');
+    if (!pager) {
+      pager = document.createElement('div');
+      pager.id = 'yarn-results-pager';
+      pager.style.cssText =
+        'display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-top:0.65rem; font-size:0.82rem; color:#475569;';
+      resultsList.insertAdjacentElement('afterend', pager);
+    }
+
+    if (total <= YARN_PAGE_SIZE) {
+      pager.style.display = 'none';
+      return;
+    }
+
+    pager.style.display = 'flex';
+    pager.innerHTML = `
+      <button type="button" id="yarn-prev-page" ${yarnPage <= 1 ? 'disabled' : ''}
+              style="padding:0.3rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; cursor:${yarnPage <= 1 ? 'not-allowed' : 'pointer'};">Prev</button>
+      <span>Page ${yarnPage} of ${totalPages} (${total} yarns)</span>
+      <button type="button" id="yarn-next-page" ${yarnPage >= totalPages ? 'disabled' : ''}
+              style="padding:0.3rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; cursor:${yarnPage >= totalPages ? 'not-allowed' : 'pointer'};">Next</button>
+    `;
+
+    document.getElementById('yarn-prev-page')?.addEventListener('click', () => {
+      if (yarnPage > 1) {
+        yarnPage -= 1;
+        renderYarnPage();
+      }
+    });
+    document.getElementById('yarn-next-page')?.addEventListener('click', () => {
+      if (yarnPage < totalPages) {
+        yarnPage += 1;
+        renderYarnPage();
+      }
+    });
+  }
+
   function openYarnPicker(slotKey, slotLabel) {
     const normalizedKey = normalizeRowColorKey(slotKey) || slotKey;
     const modal = document.getElementById('yarn-picker-modal');
@@ -802,6 +874,8 @@
     if (!modal) return;
 
     activeYarnSlotKey = normalizedKey;
+    yarnPage = 1;
+    yarnLastResults = [];
     if (labelEl) labelEl.textContent = getEffectiveLabelForKey(normalizedKey.toLowerCase(), slotLabel || normalizedKey);
     if (searchInput) searchInput.value = '';
     if (resultsList) resultsList.innerHTML = '';
@@ -834,6 +908,9 @@
 
     resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">Loading yarns...</li>';
 
+    const existingPager = document.getElementById('yarn-results-pager');
+    if (existingPager) existingPager.style.display = 'none';
+
     try {
       const res = await fetch(`${YARN_API_BASE}/search?${params.toString()}`, {
         signal: yarnSearchController.signal,
@@ -856,27 +933,9 @@
         });
       }
 
-      if (!Array.isArray(yarns) || yarns.length === 0) {
-        resultsList.innerHTML = '<li style="color:#64748b; font-size:0.85rem;">No matching yarns found.</li>';
-        return;
-      }
-
-      resultsList.innerHTML = '';
-      yarns.forEach(y => {
-        const li = document.createElement('li');
-        li.style.cssText =
-          'display:flex; align-items:center; gap:0.65rem; padding:0.45rem 0.6rem; border:1px solid #e5e7eb; border-radius:8px; cursor:pointer;';
-        const swatchHex = normalizeHex(y.hex) || '#e5e7eb';
-        li.innerHTML = `
-          <span style="width:28px; height:28px; border-radius:6px; border:1px solid rgba(0,0,0,0.12); flex-shrink:0; background:${swatchHex};"></span>
-          <div style="min-width:0; line-height:1.25;">
-            <strong style="font-size:0.88rem;">${escapeHtml(y.colorway || y.name || 'Unknown')}</strong><br />
-            <small style="color:#64748b;">${escapeHtml(y.brand || '')}${y.line ? ' · ' + escapeHtml(y.line) : ''}${y.weight ? ' (' + escapeHtml(y.weight) + ')' : ''}</small>
-          </div>
-        `;
-        li.addEventListener('click', () => applyYarnSelection(y));
-        resultsList.appendChild(li);
-      });
+      yarnLastResults = yarns;
+      yarnPage = 1;
+      renderYarnPage();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       resultsList.innerHTML = '<li style="color:#b91c1c; font-size:0.85rem;">Could not load yarns from YarnAPI.</li>';
@@ -1043,21 +1102,24 @@
       const data = await res.json();
       loadedSavedPalettes = Array.isArray(data) ? data : (data.items || data.palettes || []);
 
+      const requiredCount = getPatternPaletteSlots().length;
       const filtered = loadedSavedPalettes.filter(p => {
+        const swatches = p.swatches || p.colors || p.items || [];
+        if (swatches.length < requiredCount) return false;
         if (pinnedOnly && p.is_pinned === false) return false;
         if (!query) return true;
-        const hay = `${p.name || ''} ${(p.swatches || []).map(s => s.colorway || s.brand || '').join(' ')}`.toLowerCase();
+        const hay = `${p.name || p.title || ''} ${swatches.map(s => s.colorway || s.brand || s.brand_color_name || '').join(' ')}`.toLowerCase();
         return hay.includes(query);
       });
 
       if (!filtered.length) {
-        listEl.innerHTML = '<p style="color:#64748b; font-size:0.85rem; margin:0;">No palettes matched your search.</p>';
+        listEl.innerHTML = `<p style="color:#64748b; font-size:0.85rem; margin:0;">No palettes found with at least ${requiredCount} colors.</p>`;
         return;
       }
 
       listEl.innerHTML = '';
       filtered.forEach(palette => {
-        const swatches = palette.swatches || palette.colors || [];
+        const swatches = palette.swatches || palette.colors || palette.items || [];
         const card = document.createElement('button');
         card.type = 'button';
         card.style.cssText =
@@ -1066,7 +1128,7 @@
         const swatchStrip = swatches
           .slice(0, 10)
           .map(s => {
-            const swatchHex = normalizeHex(s.hex) || '#e5e7eb';
+            const swatchHex = normalizeHex(s.hex || s.hex_color) || '#e5e7eb';
             return `<span style="width:20px; height:20px; border-radius:4px; border:1px solid rgba(0,0,0,0.14); display:inline-block; background:${swatchHex};"></span>`;
           })
           .join('');
@@ -1076,7 +1138,7 @@
 
         card.innerHTML = `
           <div>
-            <strong style="font-size:0.9rem;">${escapeHtml(palette.name || 'Untitled Palette')}</strong>
+            <strong style="font-size:0.9rem;">${escapeHtml(palette.name || palette.title || 'Untitled Palette')}</strong>
             <div style="font-size:0.78rem; color:#64748b;">${metaBits.join(' · ')}</div>
           </div>
           <div style="display:flex; gap:0.25rem; flex-wrap:wrap; justify-content:flex-end;">${swatchStrip}</div>
@@ -1093,7 +1155,7 @@
 
   function enterPaletteMappingStep(palette) {
     activeImportPalette = palette;
-    const swatches = palette.swatches || palette.colors || [];
+    const swatches = palette.swatches || palette.colors || palette.items || [];
     const slots = getPatternPaletteSlots();
 
     const nameEl = document.getElementById('import-selected-palette-name');
@@ -1102,7 +1164,7 @@
     const rowsEl = document.getElementById('palette-mapping-rows');
     if (!rowsEl) return;
 
-    if (nameEl) nameEl.textContent = palette.name || 'Untitled Palette';
+    if (nameEl) nameEl.textContent = palette.name || palette.title || 'Untitled Palette';
     if (swatchCountEl) swatchCountEl.textContent = String(swatches.length);
     if (slotCountEl) slotCountEl.textContent = String(slots.length);
 
@@ -1120,13 +1182,15 @@
       const optionsHtml = [
         '<option value="__keep__">Keep current color</option>',
         ...swatches.map((s, i) => {
-          const label = `${s.brand ? s.brand + ' — ' : ''}${s.colorway || s.name || s.hex || 'Swatch'}`;
+          const label = `${s.brand ? s.brand + ' — ' : ''}${s.colorway || s.brand_color_name || s.name || s.hex || s.hex_color || 'Swatch'}`;
           const selected = i === defaultSwatchIdx ? ' selected' : '';
           return `<option value="${i}"${selected}>${escapeHtml(label)}</option>`;
         }),
       ].join('');
 
-      const initialHex = defaultSwatchIdx >= 0 ? (normalizeHex(swatches[defaultSwatchIdx].hex) || slot.currentHex) : slot.currentHex;
+      const initialHex = defaultSwatchIdx >= 0
+        ? (normalizeHex(swatches[defaultSwatchIdx].hex || swatches[defaultSwatchIdx].hex_color) || slot.currentHex)
+        : slot.currentHex;
 
       row.innerHTML = `
         <strong style="font-size:0.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(slot.label)}</strong>
@@ -1145,7 +1209,7 @@
           return;
         }
         const chosen = swatches[Number(selectEl.value)];
-        toSwatchEl.style.background = normalizeHex(chosen?.hex) || slot.currentHex;
+        toSwatchEl.style.background = normalizeHex(chosen?.hex || chosen?.hex_color) || slot.currentHex;
       });
 
       rowsEl.appendChild(row);
@@ -1170,7 +1234,7 @@
 
   function autoMatchNearestSwatches() {
     if (!activeImportPalette) return;
-    const swatches = activeImportPalette.swatches || activeImportPalette.colors || [];
+    const swatches = activeImportPalette.swatches || activeImportPalette.colors || activeImportPalette.items || [];
     if (!swatches.length) return;
 
     const slotsByLower = new Map(
@@ -1194,7 +1258,7 @@
         const serverDeltaE = getSwatchDeltaE(s, slot.currentHex);
         const score = serverDeltaE !== null
           ? serverDeltaE
-          : colorDistanceSq(slot.currentHex, s.hex || '#e5e7eb');
+          : colorDistanceSq(slot.currentHex, s.hex || s.hex_color || '#e5e7eb');
 
         if (score < bestScore) {
           bestScore = score;
@@ -1206,7 +1270,7 @@
         usedIndices.add(bestIdx);
         selectEl.value = String(bestIdx);
         if (toSwatchEl) {
-          toSwatchEl.style.background = normalizeHex(swatches[bestIdx].hex) || slot.currentHex;
+          toSwatchEl.style.background = normalizeHex(swatches[bestIdx].hex || swatches[bestIdx].hex_color) || slot.currentHex;
         }
       }
     });
@@ -1214,7 +1278,7 @@
 
   function applyImportedPaletteMapping() {
     if (!activeImportPalette) return;
-    const swatches = activeImportPalette.swatches || activeImportPalette.colors || [];
+    const swatches = activeImportPalette.swatches || activeImportPalette.colors || activeImportPalette.items || [];
     const existing = readSavedPalette();
     const nextOverrides = { ...existing };
 
@@ -1226,16 +1290,16 @@
       const yarn = swatches[Number(selectEl.value)];
       if (!yarn) return;
 
-      const hex = normalizeHex(yarn.hex) || '#e5e7eb';
+      const hex = normalizeHex(yarn.hex || yarn.hex_color) || '#e5e7eb';
       nextOverrides[slotKey] = {
         bg: hex,
         text: getContrastTextHex(hex),
         source: 'yarn_api',
-        yarn_id: yarn.id ?? yarn.yarn_id ?? null,
+        yarn_id: yarn.id ?? yarn.yarn_id ?? yarn.colorway_id ?? null,
         snapshot: {
-          brand: yarn.brand || activeImportPalette.name || 'YarnAPI',
-          line: yarn.line ?? null,
-          colorway: yarn.colorway || yarn.name || 'Mapped Shade',
+          brand: yarn.brand || activeImportPalette.name || activeImportPalette.title || 'YarnAPI',
+          line: yarn.line ?? yarn.product_name ?? null,
+          colorway: yarn.colorway || yarn.brand_color_name || yarn.name || 'Mapped Shade',
           weight: yarn.weight ?? null,
           skein_yards: yarn.skein_yards ?? null,
           skein_grams: yarn.skein_grams ?? null,
@@ -1264,15 +1328,20 @@
     if (searchInput) {
       searchInput.addEventListener('input', () => {
         clearTimeout(yarnSearchTimer);
+        yarnPage = 1;
         yarnSearchTimer = setTimeout(() => fetchYarnResults(), 200);
       });
     }
     if (weightFilter) {
-      weightFilter.addEventListener('change', () => fetchYarnResults());
+      weightFilter.addEventListener('change', () => {
+        yarnPage = 1;
+        fetchYarnResults();
+      });
     }
     if (matchBtn) {
       matchBtn.addEventListener('click', () => {
         if (!activeYarnSlotKey) return;
+        yarnPage = 1;
         const input = Array.from(document.querySelectorAll('.palette-color-input')).find(
           el => !el.disabled && normalizeRowColorKey(el.dataset.colorKey).toLowerCase() === activeYarnSlotKey.toLowerCase()
         );
