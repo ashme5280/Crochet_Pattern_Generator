@@ -409,7 +409,8 @@
               {% set can_open = is_admin or (accessible_pattern_ids is defined and p.id in accessible_pattern_ids) %}
               {% set display_title = p.effective_title if (p.effective_title is defined and p.effective_title) else p.title %}
               {% set display_designer = p.effective_designer if (p.effective_designer is defined) else p.designer %}
-              {% set thumb_url = p.effective_profile_photo_url if (p.effective_profile_photo_url is defined and p.effective_profile_photo_url) else (p.profile_photo_url if (p.profile_photo_url is defined and p.profile_photo_url) else (p.cover_photo_url if (p.cover_photo_url is defined and p.cover_photo_url) else '')) %}
+              {% set pid_str = p.id|string %}
+              {% set thumb_url = (profile_photo_urls[pid_str] if (profile_photo_urls is defined and pid_str in profile_photo_urls) else (p.effective_profile_photo_url if (p.effective_profile_photo_url is defined and p.effective_profile_photo_url) else (p.profile_photo_url if (p.profile_photo_url is defined and p.profile_photo_url) else (p.cover_photo_url if (p.cover_photo_url is defined and p.cover_photo_url) else '')))) %}
               {% set req_tag = (p.required_tier or '')|trim|lower %}
               {% set is_free = (req_tag == '') %}
               <li class="pattern-item"

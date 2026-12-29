@@ -43,20 +43,24 @@
                     {% set ns.cum_sts = ns.cum_sts + (0 if tok.is_join else tok.count) %}
                     {{ render_badge(tok, ns.cum_sts, color_map, pattern.default_stitch) }}
                   {% elif tok.kind == "repeat" %}
+                    {% set rep_times = tok.times if tok.times and tok.times > 0 else 1 %}
+                    {% set rep_ns = namespace(pass_sts=0) %}
+                    {% for inner in tok.sequence %}
+                      {% set rep_ns.pass_sts = rep_ns.pass_sts + (0 if inner.is_join else inner.count) %}
+                    {% endfor %}
+                    {% set rep_base_sts = ns.cum_sts %}
+                    {% set rep_final_pass_start = rep_base_sts + (rep_ns.pass_sts * (rep_times - 1)) %}
+                    {% set inner_ns = namespace(offset=0) %}
                     <span class="repeat-group">
                       [
                       {% for inner in tok.sequence %}
-                        {% set ns.cum_sts = ns.cum_sts + (0 if inner.is_join else inner.count) %}
-                        {{ render_badge(inner, ns.cum_sts, color_map, pattern.default_stitch) }}
+                        {% set inner_sts = 0 if inner.is_join else inner.count %}
+                        {% set inner_ns.offset = inner_ns.offset + inner_sts %}
+                        {% set pill_end_sts = rep_final_pass_start + inner_ns.offset %}
+                        {{ render_badge(inner, pill_end_sts, color_map, pattern.default_stitch) }}
                       {% endfor %}
-                      ] &times; {{ tok.times }}
-                      {% if tok.times > 1 %}
-                        {% set pass_ns = namespace(pass_sts=0) %}
-                        {% for inner in tok.sequence %}
-                          {% set pass_ns.pass_sts = pass_ns.pass_sts + (0 if inner.is_join else inner.count) %}
-                        {% endfor %}
-                        {% set ns.cum_sts = ns.cum_sts + (pass_ns.pass_sts * (tok.times - 1)) %}
-                      {% endif %}
+                      ] &times; {{ rep_times }}
+                      {% set ns.cum_sts = rep_base_sts + (rep_ns.pass_sts * rep_times) %}
                     </span>
                   {% endif %}
                 {% endfor %}

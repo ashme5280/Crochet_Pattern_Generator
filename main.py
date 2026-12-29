@@ -164,6 +164,14 @@ def _extract_admin_qa_checklist(overrides: object, *, is_admin: bool) -> dict[st
     }
 
 
+def _resolve_profile_photo_key(db_pattern: Pattern) -> str | None:
+    raw = getattr(db_pattern, "effective_profile_photo_key", None)
+    key = raw() if callable(raw) else raw
+    if isinstance(key, str) and key.strip():
+        return key.strip()
+    return None
+
+
 def extract_youtube_video_id(raw_url: str | None) -> tuple[str | None, int]:
     if not raw_url:
         return None, 0
@@ -307,6 +315,7 @@ async def index(
     request: Request,
     customer: ShopifyCustomer | None = Depends(get_optional_customer),
     db: AsyncSession = Depends(get_db),
+    storage: PhotoStorageBackend = Depends(get_photo_storage),
 ):
     """Show sign-in landing if logged out, or list published catalog patterns (all patterns for Admin)."""
     library_tutorial = await _get_library_tutorial()
@@ -317,6 +326,7 @@ async def index(
             name="index.html",
             context={
                 "patterns": [],
+                "profile_photo_urls": {},
                 "accessible_pattern_ids": set(),
                 "customer": None,
                 "actual_is_admin": False,
@@ -339,6 +349,17 @@ async def index(
 
     result = await db.execute(stmt)
     patterns = result.scalars().all()
+
+    profile_photo_urls: dict[str, str] = {}
+    for p in patterns:
+        photo_key = _resolve_profile_photo_key(p)
+        if photo_key:
+            try:
+                url = storage.generate_read_url(photo_key)
+                if url:
+                    profile_photo_urls[str(p.id)] = url
+            except Exception:
+                logger.warning("Failed to generate thumbnail URL for pattern %s", p.id)
 
     pending_photo_count = 0
     if actual_admin:
@@ -381,6 +402,7 @@ async def index(
         name="index.html",
         context={
             "patterns": patterns,
+            "profile_photo_urls": profile_photo_urls,
             "accessible_pattern_ids": accessible_pattern_ids,
             "customer": customer,
             "actual_is_admin": actual_admin,
@@ -523,7 +545,7 @@ async def view_pattern(
     )
     compiled = compile_pattern(pattern_ast, config)
 
-    profile_key = getattr(db_pattern, "effective_profile_photo_key", None)
+    profile_key = _resolve_profile_photo_key(db_pattern)
     profile_photo_url = storage.generate_read_url(profile_key) if profile_key else None
 
     gallery_keys = getattr(db_pattern, "effective_gallery_photo_keys", None) or []
