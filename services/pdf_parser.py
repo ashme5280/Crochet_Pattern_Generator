@@ -239,7 +239,9 @@ def _ensure_tapestry_defaults_and_colors(
 # --- Tapestry Regexes & Line Cleaners ---
 
 _TAPESTRY_ROW_HEADER_RE = re.compile(
-    r"(?:^|\n)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
+    r"(?:^|[
+
+]|☐\s*|☑\s*)\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+(\d+)\s*:\s*",
     re.IGNORECASE,
 )
 
@@ -264,7 +266,8 @@ _STANDALONE_QUALIFIER_RE = re.compile(
 )
 
 _FOUNDATION_RE = re.compile(
-    r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^\n,.]+))?",
+    r"(?:MAKE\s+)?(\d+)\s+(?:stitches?\s+)?Foundation\s+(?:Stitch(?:es)?|Chain|Row)(?:\s+in\s+([^
+,.]+))?",
     re.IGNORECASE,
 )
 
@@ -286,26 +289,30 @@ _PAGE_FOOTER_RE = re.compile(
 )
 
 _COLOR_SWAP_PROSE_RE = re.compile(
-    r"(?:^|\n)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?\b.*?(?=(?:\n\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
+    r"(?:^|
+)\s*(?:OPTIONAL\s+FOR\s+)?COLOR\s+OPTIONS?.*?(?=(?:
+\s*(?:[←→⬅➡<>\-]+\s*)?Row\s+\d+\s*:)|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 
 _PROSE_SWAP_LINE_RE = re.compile(
-    r"\b(?:instead\s+of|keep\s+.{0,30}\s+color|swap\s+.{0,30}\s+for|color\s+options?)\b",
+    r"(?:instead\s+of|keep\s+.{0,30}\s+color|swap\s+.{0,30}\s+for|color\s+options?)",
     re.IGNORECASE,
 )
 
 
 def _strip_color_option_prose(text: str) -> str:
     """Remove color-swap prose sections and sentences that can pollute tapestry row streams."""
-    text = _COLOR_SWAP_PROSE_RE.sub("\n", text)
+    text = _COLOR_SWAP_PROSE_RE.sub("
+", text)
     kept: list[str] = []
     for line in text.splitlines():
         if not _TAPESTRY_ROW_HEADER_RE.match(line) and _PROSE_SWAP_LINE_RE.search(line):
-            if "," not in line or re.search(r";|\binstead\s+of\b", line, re.IGNORECASE):
+            if "," not in line or re.search(r";|instead\s+of", line, re.IGNORECASE):
                 continue
         kept.append(line)
-    return "\n".join(kept)
+    return "
+".join(kept)
 
 
 def _strip_pdf_noise_and_empty_forms(text: str) -> str:
@@ -323,7 +330,8 @@ def _strip_pdf_noise_and_empty_forms(text: str) -> str:
         if _EMPTY_FILLIN_RE.match(line):
             continue
         cleaned_lines.append(line)
-    return "\n".join(cleaned_lines)
+    return "
+".join(cleaned_lines)
 
 
 def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
@@ -371,11 +379,15 @@ def extract_clean_pdf_text(pdf_bytes: bytes) -> str:
         else:
             ordered_blocks = sorted(text_blocks, key=lambda b: (round(b[1], 1), round(b[0], 1)))
 
-        page_text = "\n".join(b[4] for b in ordered_blocks)
-        pages_output.append(f"--- PAGE {page_num} ---\n{page_text}")
+        page_text = "
+".join(b[4] for b in ordered_blocks)
+        pages_output.append(f"--- PAGE {page_num} ---
+{page_text}")
 
     doc.close()
-    return "\n\n".join(pages_output)
+    return "
+
+".join(pages_output)
 
 
 def _is_tapestry_color_pattern(cleaned_text: str) -> bool:
@@ -384,12 +396,15 @@ def _is_tapestry_color_pattern(cleaned_text: str) -> bool:
     if len(matches) < 3:
         return False
 
-    first = matches[0]
-    second = matches[1]
-    sample_body = _strip_pdf_noise_and_empty_forms(cleaned_text[first.end() : second.start()])
-    parts = [p.strip() for p in sample_body.split(",") if p.strip()]
-    valid_runs = sum(1 for p in parts if _SINGLE_COLOR_RUN_RE.match(p))
-    return valid_runs >= 2
+    valid_runs_total = 0
+    rows_checked = 0
+    for i in range(min(5, len(matches) - 1)):
+        body = _strip_pdf_noise_and_empty_forms(cleaned_text[matches[i].end() : matches[i + 1].start()])
+        parts = [p.strip() for p in body.split(",") if p.strip()]
+        valid_runs_total += sum(1 for p in parts if _SINGLE_COLOR_RUN_RE.match(p))
+        rows_checked += 1
+
+    return valid_runs_total >= max(2, rows_checked)
 
 
 def _parse_single_color_run(
@@ -402,7 +417,7 @@ def _parse_single_color_run(
     color_clean = _TRAILING_QUALIFIER_RE.sub("", raw_color or "")
     color_clean = re.sub(r"\s*\([^)]*\)\s*$", "", color_clean)
     color_clean = re.sub(
-        r"\b(?:blo|flo|tbl)\s+(?:sc|hdc|dc|tr|sl\s*st)\b",
+        r"(?:blo|flo|tbl)\s+(?:sc|hdc|dc|tr|sl\s*st)",
         "",
         color_clean,
         flags=re.IGNORECASE,
@@ -412,9 +427,9 @@ def _parse_single_color_run(
     count = int(count_str) if count_str else 1
 
     resolved_loop = loop
-    if qualifier and re.search(r"\bblo\b", qualifier, re.IGNORECASE):
+    if qualifier and re.search(r"blo", qualifier, re.IGNORECASE):
         resolved_loop = LoopType.BLO
-    elif qualifier and re.search(r"\bflo\b", qualifier, re.IGNORECASE):
+    elif qualifier and re.search(r"flo", qualifier, re.IGNORECASE):
         resolved_loop = LoopType.FLO
 
     return StitchToken(
@@ -437,11 +452,12 @@ def _parse_tapestry_row_body(
     Convert a multi-page merged tapestry row string into StitchToken and RepeatToken objects.
     Handles both explicit counts ('11 Dark Gray') and bare single-stitch runs ('Dark Gray', 'Blue').
     """
-    body_text = re.split(r"(?:^|\n)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
+    body_text = re.split(r"(?:^|
+)\s*Total\s*:", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
     body_text = _strip_pdf_noise_and_empty_forms(body_text)
 
     body_text = re.sub(
-        r"\bPage\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)\b",
+        r"Page\s+(?:of\s+\d+\s+\d+|\d+\s+of\s+\d+|\d+)",
         " ",
         body_text,
         flags=re.IGNORECASE,
@@ -520,6 +536,8 @@ def _parse_tapestry_row_body(
                 raise ValueError(
                     f"Row {row_num or '?'}: could not parse tapestry token {part!r} in context {normalized!r}"
                 )
+            if m.group("count") is None and warnings is not None:
+                warnings.append(f"Row {row_num or '?'}: assumed count=1 for bare color {part!r}")
             out.append(
                 _parse_single_color_run(
                     m.group("count"),
@@ -577,7 +595,7 @@ def _parse_tapestry_sections(
 
     loop_mode = (
         LoopType.BLO
-        if re.search(r"back\s+loop\s+only|\bBLO\b", clean_intro_text, re.IGNORECASE)
+        if re.search(r"back\s+loop\s+only|BLO", clean_intro_text, re.IGNORECASE)
         else LoopType.BOTH
     )
 
@@ -721,7 +739,9 @@ async def parse_pattern_to_ast(
     warnings: list[str] | None = None,
 ) -> ParsedPatternDocument:
     palette_prompt_addon = (
-        f"\n\nTARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
+        f"
+
+TARGET PALETTE OVERRIDE: Map the pattern colors to: {target_palette}"
         if target_palette and target_palette.strip()
         else ""
     )
@@ -737,7 +757,10 @@ async def parse_pattern_to_ast(
             trimmed_intro = intro_text[:6000]
 
             row_labels_hint = (
-                f"\n\nEXACT ROW PILL LABELS IN THIS PATTERN: {row_color_labels}\n"
+                f"
+
+EXACT ROW PILL LABELS IN THIS PATTERN: {row_color_labels}
+"
                 "CRITICAL: Every entry in `colors` MUST use one of these exact strings as `name`. "
                 "Map any brand colorway names from the supplies list (e.g. 'ANTIQUETEAL' -> 'Teal', 'Light Taupe' -> 'Tan') "
                 "into that color's `aliases` list AND set `pill_color` on each yarn SupplyItem to the matching exact row pill label."
@@ -782,14 +805,18 @@ async def parse_pattern_to_ast(
             )
 
         schema = ParsedPatternDocument.model_json_schema()
+        max_tokens = int(os.environ.get("OPENROUTER_MAX_TOKENS", "16384"))
         completion = await openrouter_client.chat.completions.create(
             model=model,
             temperature=0.0,
+            max_tokens=max_tokens,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
                     "role": "user",
-                    "content": f"Parse the following crochet pattern PDF text into the canonical schema:{palette_prompt_addon}\n\n{cleaned_text}",
+                    "content": f"Parse the following crochet pattern PDF text into the canonical schema:{palette_prompt_addon}
+
+{cleaned_text}",
                 },
             ],
             response_format={
@@ -806,7 +833,13 @@ async def parse_pattern_to_ast(
             },
         )
 
-        raw_content = completion.choices[0].message.content
+        choice = completion.choices[0]
+        if choice.finish_reason == "length":
+            raise RuntimeError(
+                f"LLM output truncated at max_tokens={max_tokens} while parsing non-tapestry pattern AST."
+            )
+
+        raw_content = choice.message.content
         if not raw_content:
             raise RuntimeError("LLM returned empty content for pattern AST.")
 
