@@ -359,19 +359,6 @@
         </div>
       {% endif %}
 
-      {% if not effective_member and not is_admin %}
-        <div class="card" style="border-color: #fde68a; background: #fffbeb;">
-          <h2>Active Membership Required for Exclusive Patterns</h2>
-          <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 1rem;">
-            Your account (<strong>{{ customer.email }}</strong>) does not currently have an active
-            <strong>ashme5280</strong> membership. Free patterns and any patterns you have purchased are still available below; join on ashme5280.com for member-exclusive patterns.
-          </p>
-          <a href="https://ashme5280.com/" class="btn-primary" target="_blank" rel="noopener noreferrer">
-            View Membership Options
-          </a>
-        </div>
-      {% endif %}
-
       <div class="card">
         <h2>Pattern Library</h2>
         {% if patterns %}
@@ -520,6 +507,16 @@
           <li class="meta">Loading your requests…</li>
         </ul>
       </div>
+
+      {% if not effective_member and not is_admin %}
+        <div class="card" style="border-color: #fde68a; background: #fffbeb;">
+          <h2>The Knotty Club Membership — Coming Soon</h2>
+          <p class="meta" style="color: #78350f; font-size: 0.92rem; margin-bottom: 0;">
+            Membership access for <strong>ashme5280</strong> is coming soon — stay tuned for more
+            information. Free patterns and any patterns you have purchased remain available above.
+          </p>
+        </div>
+      {% endif %}
 
       <!-- Admin-only review queue at the bottom of the admin page -->
       {% if is_admin %}
@@ -950,7 +947,7 @@
     function matchesSortFilter(item, sortMode, progress) {
       const isFree = item.dataset.isFree === '1';
       const canOpen = item.dataset.canOpen === '1';
-      const isPurchaseRequired = (item.dataset.sku || '').startsWith('sku-') && !canOpen;
+      const isLocked = !canOpen && !progress.hasProgress;
 
       switch (sortMode) {
         case 'all':
@@ -963,7 +960,7 @@
           return !isFree && canOpen;
         case 'default':
         default:
-          return !isPurchaseRequired;
+          return !isLocked;
       }
     }
 
